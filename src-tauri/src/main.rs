@@ -36,6 +36,12 @@ struct YankEvent {
     operator: String,
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+struct VisualAnchor {
+    row: usize,
+    col_char: usize,
+}
+
 #[derive(Serialize, Clone)]
 struct NvimState {
     lines: Vec<String>,
@@ -48,6 +54,32 @@ struct NvimState {
     cmdpos: usize,
     last_yank: Option<YankEvent>,
     ex_command: Option<String>,
+    visual_anchor: Option<VisualAnchor>,
+}
+
+fn is_visual_mode(mode: &str) -> bool {
+    mode.starts_with('v') || mode.starts_with('V') || mode.starts_with('\x16')
+}
+
+fn byte_col_to_char_col(line: &str, byte_col: usize) -> usize {
+    let mut safe = byte_col.min(line.len());
+    while safe > 0 && !line.is_char_boundary(safe) {
+        safe -= 1;
+    }
+    line[..safe].chars().count()
+}
+
+fn char_col_to_byte_col(line: &str, char_col: usize, allow_past_end: bool) -> usize {
+    if line.is_empty() {
+        return 0;
+    }
+    let char_count = line.chars().count();
+    let clamped = if allow_past_end {
+        char_col.min(char_count)
+    } else {
+        char_col.min(char_count.saturating_sub(1))
+    };
+    line.chars().take(clamped).map(|c| c.len_utf8()).sum()
 }
 
 fn is_app_ex_command(cmd: &str) -> bool {
@@ -282,7 +314,7 @@ impl NvimSession {
         Ok(())
     }
 
-    fn get_state(&mut self) -> Result<NvimState, String> {
+    fn get_mode_and_blocking(&mut self) -> Result<(String, bool), String> {
         let mode_val = self.call("nvim_get_mode", vec![])?;
         let mut mode = "n".to_string();
         let mut blocking = false;
@@ -295,6 +327,30 @@ impl NvimSession {
                 }
             }
         }
+        Ok((mode, blocking))
+    }
+
+    fn get_lines(&mut self) -> Result<Vec<String>, String> {
+        let lines_val = self.call(
+            "nvim_buf_get_lines",
+            vec![
+                Value::from(0),
+                Value::from(0),
+                Value::from(-1),
+                Value::from(false),
+            ],
+        )?;
+        let mut lines = Vec::new();
+        if let Value::Array(arr) = lines_val {
+            for item in arr {
+                lines.push(item.as_str().unwrap_or("").to_string());
+            }
+        }
+        Ok(lines)
+    }
+
+    fn get_state(&mut self) -> Result<NvimState, String> {
+        let (mode, blocking) = self.get_mode_and_blocking()?;
 
         if blocking {
             return Ok(NvimState {
@@ -308,6 +364,7 @@ impl NvimSession {
                 cmdpos: 0,
                 last_yank: None,
                 ex_command: None,
+                visual_anchor: None,
             });
         }
 
@@ -328,21 +385,7 @@ impl NvimSession {
             }
         }
 
-        let lines_val = self.call(
-            "nvim_buf_get_lines",
-            vec![
-                Value::from(0),
-                Value::from(0),
-                Value::from(-1),
-                Value::from(false),
-            ],
-        )?;
-        let mut lines = Vec::new();
-        if let Value::Array(arr) = lines_val {
-            for item in arr {
-                lines.push(item.as_str().unwrap_or("").to_string());
-            }
-        }
+        let lines = self.get_lines()?;
 
         let cursor_val = self.call("nvim_win_get_cursor", vec![Value::from(0)])?;
         let mut cursor_row = 0usize;
@@ -355,11 +398,35 @@ impl NvimSession {
         }
 
         let line_str = lines.get(cursor_row).map(|s| s.as_str()).unwrap_or("");
-        let safe_byte = cursor_col_byte.min(line_str.len());
-        let cursor_col_char = line_str
-            .get(..safe_byte)
-            .map(|sub| sub.chars().count())
-            .unwrap_or(0);
+        let cursor_col_char = byte_col_to_char_col(line_str, cursor_col_byte);
+
+        let visual_anchor = if is_visual_mode(&mode) {
+            if let Ok(Value::Array(pos_arr)) = self.call(
+                "nvim_call_function",
+                vec![Value::from("getpos"), Value::Array(vec![Value::from("v")])],
+            ) {
+                if pos_arr.len() >= 3 {
+                    let lnum_1 = pos_arr[1].as_u64().unwrap_or(1) as usize;
+                    let col_1_byte = pos_arr[2].as_u64().unwrap_or(1) as usize;
+                    let anchor_row = lnum_1
+                        .saturating_sub(1)
+                        .min(lines.len().saturating_sub(1));
+                    let anchor_col_byte = col_1_byte.saturating_sub(1);
+                    let anchor_line = lines.get(anchor_row).map(|s| s.as_str()).unwrap_or("");
+                    let anchor_col_char = byte_col_to_char_col(anchor_line, anchor_col_byte);
+                    Some(VisualAnchor {
+                        row: anchor_row,
+                        col_char: anchor_col_char,
+                    })
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
 
         self.last_lines = lines.clone();
         self.last_cursor_row = cursor_row;
@@ -456,7 +523,238 @@ impl NvimSession {
             cmdpos,
             last_yank,
             ex_command,
+            visual_anchor,
         })
+    }
+
+    fn set_cursor(
+        &mut self,
+        row: usize,
+        col_char: usize,
+        exit_visual: bool,
+    ) -> Result<NvimState, String> {
+        let (mut mode, mut blocking) = self.get_mode_and_blocking()?;
+        if blocking {
+            let _ = self.call("nvim_input", vec![Value::from("<Esc>")]);
+            let next = self.get_mode_and_blocking()?;
+            mode = next.0;
+            blocking = next.1;
+            if blocking {
+                let _ = self.call("nvim_input", vec![Value::from("<C-\\><C-n>")]);
+                mode = self.get_mode_and_blocking()?.0;
+            }
+        }
+        if mode == "c" {
+            let _ = self.call("nvim_input", vec![Value::from("<C-\\><C-n>")]);
+            mode = self.get_mode_and_blocking()?.0;
+        } else if exit_visual && is_visual_mode(&mode) {
+            let _ = self.call("nvim_input", vec![Value::from("<Esc>")]);
+            mode = self.get_mode_and_blocking()?.0;
+        }
+
+        let is_insert = mode.starts_with('i');
+        let lines = self.get_lines()?;
+        let row_0 = row.min(lines.len().saturating_sub(1));
+        let row_1 = row_0 + 1;
+        let line_str = lines.get(row_0).map(|s| s.as_str()).unwrap_or("");
+        let byte_col = char_col_to_byte_col(line_str, col_char, is_insert);
+        let _ = self.call(
+            "nvim_win_set_cursor",
+            vec![
+                Value::from(0),
+                Value::Array(vec![Value::from(row_1 as u64), Value::from(byte_col as u64)]),
+            ],
+        );
+        self.get_state()
+    }
+
+    fn set_visual_selection(
+        &mut self,
+        anchor_row: usize,
+        anchor_col_char: usize,
+        head_row: usize,
+        head_col_char: usize,
+        visual_mode: &str,
+    ) -> Result<NvimState, String> {
+        let (mode, blocking) = self.get_mode_and_blocking()?;
+        if blocking || mode != "n" {
+            let _ = self.call("nvim_input", vec![Value::from("<C-\\><C-n>")]);
+            let _ = self.get_mode_and_blocking()?;
+        }
+
+        let lines = self.get_lines()?;
+        let a_row = anchor_row.min(lines.len().saturating_sub(1));
+        let h_row = head_row.min(lines.len().saturating_sub(1));
+        let a_line = lines.get(a_row).map(|s| s.as_str()).unwrap_or("");
+        let h_line = lines.get(h_row).map(|s| s.as_str()).unwrap_or("");
+        let a_byte = char_col_to_byte_col(a_line, anchor_col_char, false);
+        let h_byte = char_col_to_byte_col(h_line, head_col_char, false);
+
+        let _ = self.call(
+            "nvim_win_set_cursor",
+            vec![
+                Value::from(0),
+                Value::Array(vec![
+                    Value::from((a_row + 1) as u64),
+                    Value::from(a_byte as u64),
+                ]),
+            ],
+        );
+        let trigger = if visual_mode == "V" {
+            "V"
+        } else if visual_mode == "\x16" {
+            "<C-v>"
+        } else {
+            "v"
+        };
+        self.call("nvim_input", vec![Value::from(trigger)])?;
+        // Flush pending mode transition before moving the Visual head cursor
+        let _ = self.get_mode_and_blocking()?;
+        let _ = self.call(
+            "nvim_win_set_cursor",
+            vec![
+                Value::from(0),
+                Value::Array(vec![
+                    Value::from((h_row + 1) as u64),
+                    Value::from(h_byte as u64),
+                ]),
+            ],
+        );
+        self.get_state()
+    }
+
+    fn enter_insert_at(&mut self, row: usize, col_char: usize) -> Result<NvimState, String> {
+        let (mut mode, blocking) = self.get_mode_and_blocking()?;
+        if blocking || (!mode.starts_with('i') && mode != "n") {
+            let _ = self.call("nvim_input", vec![Value::from("<C-\\><C-n>")]);
+            mode = self.get_mode_and_blocking()?.0;
+        }
+        let lines = self.get_lines()?;
+        let row_0 = row.min(lines.len().saturating_sub(1));
+        let line_str = lines.get(row_0).map(|s| s.as_str()).unwrap_or("");
+        let char_count = line_str.chars().count();
+
+        if mode.starts_with('i') {
+            let byte_col = char_col_to_byte_col(line_str, col_char, true);
+            let _ = self.call(
+                "nvim_win_set_cursor",
+                vec![
+                    Value::from(0),
+                    Value::Array(vec![
+                        Value::from((row_0 + 1) as u64),
+                        Value::from(byte_col as u64),
+                    ]),
+                ],
+            );
+        } else if char_count == 0 || col_char == 0 {
+            let _ = self.call(
+                "nvim_win_set_cursor",
+                vec![
+                    Value::from(0),
+                    Value::Array(vec![Value::from((row_0 + 1) as u64), Value::from(0u64)]),
+                ],
+            );
+            self.call("nvim_input", vec![Value::from("i")])?;
+        } else if col_char >= char_count {
+            let last_byte = char_col_to_byte_col(line_str, char_count.saturating_sub(1), false);
+            let _ = self.call(
+                "nvim_win_set_cursor",
+                vec![
+                    Value::from(0),
+                    Value::Array(vec![
+                        Value::from((row_0 + 1) as u64),
+                        Value::from(last_byte as u64),
+                    ]),
+                ],
+            );
+            self.call("nvim_input", vec![Value::from("a")])?;
+        } else {
+            let byte_col = char_col_to_byte_col(line_str, col_char, false);
+            let _ = self.call(
+                "nvim_win_set_cursor",
+                vec![
+                    Value::from(0),
+                    Value::Array(vec![
+                        Value::from((row_0 + 1) as u64),
+                        Value::from(byte_col as u64),
+                    ]),
+                ],
+            );
+            self.call("nvim_input", vec![Value::from("i")])?;
+        }
+
+        self.get_state()
+    }
+
+    fn paste_at_cursor(
+        &mut self,
+        text: &str,
+        before_cursor: Option<bool>,
+    ) -> Result<NvimState, String> {
+        let (mode, blocking) = self.get_mode_and_blocking()?;
+        if blocking {
+            return self.get_state();
+        }
+        if mode.starts_with('i') || is_visual_mode(&mode) {
+            let _ = self.call(
+                "nvim_paste",
+                vec![
+                    Value::from(text),
+                    Value::from(true),
+                    Value::from(-1i64),
+                ],
+            )?;
+        } else {
+            let parts: Vec<Value> = text.split('\n').map(Value::from).collect();
+            let after = !before_cursor.unwrap_or(true);
+            let _ = self.call(
+                "nvim_put",
+                vec![
+                    Value::Array(parts),
+                    Value::from("c"),
+                    Value::from(after),
+                    Value::from(true),
+                ],
+            )?;
+        }
+        self.get_state()
+    }
+
+    fn set_buffer_with_cursor(
+        &mut self,
+        lines: &[String],
+        cursor_row: usize,
+        cursor_col_char: usize,
+        join_undo: bool,
+    ) -> Result<NvimState, String> {
+        let (mode, _) = self.get_mode_and_blocking()?;
+        let is_insert = mode.starts_with('i');
+        if join_undo {
+            let val_lines: Vec<Value> = lines.iter().map(|s| Value::from(s.as_str())).collect();
+            self.call(
+                "nvim_exec_lua",
+                vec![
+                    Value::from(
+                        "local lines = ...; pcall(vim.cmd, 'undojoin'); vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)",
+                    ),
+                    Value::Array(vec![Value::Array(val_lines)]),
+                ],
+            )?;
+            self.last_lines = lines.to_vec();
+        } else {
+            self.set_lines(lines)?;
+        }
+        let row_1 = (cursor_row + 1).max(1).min(lines.len().max(1));
+        let line_str = lines.get(row_1 - 1).map(|l| l.as_str()).unwrap_or("");
+        let byte_col = char_col_to_byte_col(line_str, cursor_col_char, is_insert);
+        let _ = self.call(
+            "nvim_win_set_cursor",
+            vec![
+                Value::from(0),
+                Value::Array(vec![Value::from(row_1 as u64), Value::from(byte_col as u64)]),
+            ],
+        );
+        self.get_state()
     }
 }
 
@@ -615,25 +913,66 @@ async fn nvim_set_buffer(
     lines: Vec<String>,
     cursor_row: usize,
     cursor_col_char: usize,
+    join_undo: Option<bool>,
     state: tauri::State<'_, AppState>,
 ) -> Result<NvimState, String> {
     let mut s = state.0.lock().map_err(|e| e.to_string())?;
-    s.set_lines(&lines)?;
-    let row_1 = (cursor_row + 1).max(1).min(lines.len().max(1));
-    let line_str = lines.get(row_1 - 1).map(|l| l.as_str()).unwrap_or("");
-    let byte_col: usize = line_str
-        .chars()
-        .take(cursor_col_char)
-        .map(|c| c.len_utf8())
-        .sum();
-    let _ = s.call(
-        "nvim_win_set_cursor",
-        vec![
-            Value::from(0),
-            Value::Array(vec![Value::from(row_1 as u64), Value::from(byte_col as u64)]),
-        ],
-    );
-    s.get_state()
+    s.set_buffer_with_cursor(
+        &lines,
+        cursor_row,
+        cursor_col_char,
+        join_undo.unwrap_or(false),
+    )
+}
+
+#[tauri::command]
+async fn nvim_set_cursor(
+    row: usize,
+    col_char: usize,
+    exit_visual: Option<bool>,
+    state: tauri::State<'_, AppState>,
+) -> Result<NvimState, String> {
+    let mut s = state.0.lock().map_err(|e| e.to_string())?;
+    s.set_cursor(row, col_char, exit_visual.unwrap_or(true))
+}
+
+#[tauri::command]
+async fn nvim_set_visual_selection(
+    anchor_row: usize,
+    anchor_col_char: usize,
+    head_row: usize,
+    head_col_char: usize,
+    visual_mode: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<NvimState, String> {
+    let mut s = state.0.lock().map_err(|e| e.to_string())?;
+    s.set_visual_selection(
+        anchor_row,
+        anchor_col_char,
+        head_row,
+        head_col_char,
+        &visual_mode,
+    )
+}
+
+#[tauri::command]
+async fn nvim_enter_insert_at(
+    row: usize,
+    col_char: usize,
+    state: tauri::State<'_, AppState>,
+) -> Result<NvimState, String> {
+    let mut s = state.0.lock().map_err(|e| e.to_string())?;
+    s.enter_insert_at(row, col_char)
+}
+
+#[tauri::command]
+async fn nvim_paste_at_cursor(
+    text: String,
+    before_cursor: Option<bool>,
+    state: tauri::State<'_, AppState>,
+) -> Result<NvimState, String> {
+    let mut s = state.0.lock().map_err(|e| e.to_string())?;
+    s.paste_at_cursor(&text, before_cursor)
 }
 
 static NEXT_REQ_ID: AtomicU64 = AtomicU64::new(1);
@@ -1503,6 +1842,108 @@ fn app_open_url(url: String) -> Result<(), String> {
     res.map(|_| ()).map_err(|e| e.to_string())
 }
 
+struct ClipboardState(Mutex<Option<arboard::Clipboard>>);
+
+impl ClipboardState {
+    fn with_clipboard<T, F>(&self, mut f: F) -> Result<T, arboard::Error>
+    where
+        F: FnMut(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
+    {
+        let mut guard = self.0.lock().map_err(|e| arboard::Error::Unknown {
+            description: e.to_string(),
+        })?;
+        if guard.is_none() {
+            *guard = Some(arboard::Clipboard::new()?);
+        }
+        match f(guard.as_mut().unwrap()) {
+            Ok(v) => Ok(v),
+            Err(arboard::Error::ContentNotAvailable) => Err(arboard::Error::ContentNotAvailable),
+            Err(_) => {
+                *guard = None;
+                *guard = Some(arboard::Clipboard::new()?);
+                f(guard.as_mut().unwrap())
+            }
+        }
+    }
+}
+
+#[tauri::command]
+async fn app_clipboard_read(
+    selection: Option<String>,
+    state: tauri::State<'_, ClipboardState>,
+) -> Result<String, String> {
+    let sel = selection.as_deref().unwrap_or("clipboard");
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use arboard::{GetExtLinux, LinuxClipboardKind};
+        if sel == "primary" {
+            let primary_res = state.with_clipboard(|cb| {
+                cb.get().clipboard(LinuxClipboardKind::Primary).text()
+            });
+            if let Ok(text) = primary_res {
+                if !text.is_empty() {
+                    return Ok(text);
+                }
+            }
+        }
+        match state.with_clipboard(|cb| {
+            cb.get().clipboard(LinuxClipboardKind::Clipboard).text()
+        }) {
+            Ok(text) => Ok(text),
+            Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
+            Err(e) => Err(format!("Clipboard read failed: {e}")),
+        }
+    }
+
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    {
+        let _ = sel;
+        match state.with_clipboard(|cb| cb.get_text()) {
+            Ok(text) => Ok(text),
+            Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
+            Err(e) => Err(format!("Clipboard read failed: {e}")),
+        }
+    }
+}
+
+#[tauri::command]
+async fn app_clipboard_write(
+    text: String,
+    selection: Option<String>,
+    state: tauri::State<'_, ClipboardState>,
+) -> Result<(), String> {
+    let sel = selection.as_deref().unwrap_or("clipboard");
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use arboard::{LinuxClipboardKind, SetExtLinux};
+        let kind = if sel == "primary" {
+            LinuxClipboardKind::Primary
+        } else {
+            LinuxClipboardKind::Clipboard
+        };
+        state
+            .with_clipboard(|cb| cb.set().clipboard(kind).text(text.clone()))
+            .map_err(|e| format!("Clipboard write failed: {e}"))
+    }
+
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    {
+        if sel == "primary" {
+            return Ok(());
+        }
+        state
+            .with_clipboard(|cb| cb.set_text(text.clone()))
+            .map_err(|e| format!("Clipboard write failed: {e}"))
+    }
+}
+
+#[tauri::command]
+fn app_get_platform() -> String {
+    std::env::consts::OS.to_string()
+}
+
 #[cfg(unix)]
 fn is_stdin_piped_or_redirected() -> bool {
     unsafe {
@@ -2263,6 +2704,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .manage(AppState(Mutex::new(session)))
+        .manage(ClipboardState(Mutex::new(None)))
         .manage(reported_state.clone())
         .manage(pending_requests.clone())
         .manage(wait_manager.clone())
@@ -2274,6 +2716,10 @@ fn main() {
             nvim_paste_text,
             nvim_set_register,
             nvim_set_buffer,
+            nvim_set_cursor,
+            nvim_set_visual_selection,
+            nvim_enter_insert_at,
+            nvim_paste_at_cursor,
             ctl_report_state,
             ctl_response,
             app_complete_wait_tab,
@@ -2288,7 +2734,10 @@ fn main() {
             app_check_file_modified,
             app_get_cli_files,
             app_get_recent_files,
-            app_open_url
+            app_open_url,
+            app_clipboard_read,
+            app_clipboard_write,
+            app_get_platform
         ])
         .setup(move |app| {
             let _bound_socket = start_ipc_server(
@@ -2325,3 +2774,129 @@ fn main() {
         }
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utf8_column_conversion_helpers() {
+        let s = "안녕ab";
+        assert_eq!(byte_col_to_char_col(s, 0), 0);
+        assert_eq!(byte_col_to_char_col(s, 3), 1);
+        assert_eq!(byte_col_to_char_col(s, 4), 1); // mid-codepoint clamps safely down
+        assert_eq!(byte_col_to_char_col(s, 6), 2);
+        assert_eq!(byte_col_to_char_col(s, 99), 4);
+
+        assert_eq!(char_col_to_byte_col(s, 0, false), 0);
+        assert_eq!(char_col_to_byte_col(s, 1, false), 3);
+        assert_eq!(char_col_to_byte_col(s, 3, false), 7);
+        assert_eq!(char_col_to_byte_col(s, 10, false), 7);
+        assert_eq!(char_col_to_byte_col(s, 10, true), 8);
+        assert_eq!(char_col_to_byte_col("", 5, true), 0);
+    }
+
+    #[test]
+    fn visual_mode_detection() {
+        assert!(is_visual_mode("v"));
+        assert!(is_visual_mode("V"));
+        assert!(is_visual_mode("\x16"));
+        assert!(!is_visual_mode("n"));
+        assert!(!is_visual_mode("i"));
+        assert!(!is_visual_mode("c"));
+    }
+
+    #[test]
+    fn nvim_session_cursor_and_visual_anchor() {
+        let mut sess = NvimSession::new(vec![
+            "안녕 hello".to_string(),
+            "second line".to_string(),
+        ])
+        .expect("spawn nvim");
+
+        // Normal mode cursor movement with UTF-8
+        let st = sess.set_cursor(0, 4, true).unwrap();
+        assert_eq!(st.mode, "n");
+        assert_eq!(st.cursor_row, 0);
+        assert_eq!(st.cursor_col_char, 4);
+        assert_eq!(st.visual_anchor, None);
+
+        // Enter Insert mode past end of line and move cursor inside Insert mode
+        let st_ins = sess.enter_insert_at(0, 8).unwrap();
+        assert!(st_ins.mode.starts_with('i'));
+        assert_eq!(st_ins.cursor_col_char, 8);
+
+        let st_ins_moved = sess.set_cursor(1, 3, true).unwrap();
+        assert!(st_ins_moved.mode.starts_with('i'));
+        assert_eq!(st_ins_moved.cursor_row, 1);
+        assert_eq!(st_ins_moved.cursor_col_char, 3);
+
+        // Visual selection sets visual_anchor and head cursor accurately
+        let st_vis = sess.set_visual_selection(0, 3, 1, 5, "v").unwrap();
+        assert_eq!(st_vis.mode, "v");
+        assert_eq!(
+            st_vis.visual_anchor,
+            Some(VisualAnchor { row: 0, col_char: 3 })
+        );
+        assert_eq!(st_vis.cursor_row, 1);
+        assert_eq!(st_vis.cursor_col_char, 5);
+
+        // Linewise Visual
+        let st_line = sess.set_visual_selection(0, 0, 1, 0, "V").unwrap();
+        assert_eq!(st_line.mode, "V");
+        assert_eq!(st_line.visual_anchor.as_ref().map(|a| a.row), Some(0));
+        assert_eq!(st_line.cursor_row, 1);
+
+        // Clicking exits Visual when exit_visual = true
+        let st_exit = sess.set_cursor(1, 2, true).unwrap();
+        assert_eq!(st_exit.mode, "n");
+        assert_eq!(st_exit.visual_anchor, None);
+        assert_eq!(st_exit.cursor_col_char, 2);
+    }
+
+    #[test]
+    fn nvim_session_paste_and_single_undo_join() {
+        let mut sess =
+            NvimSession::new(vec!["hello world".to_string()]).expect("spawn nvim");
+
+        // Normal mode paste before cursor ('w' at col 6)
+        sess.set_cursor(0, 6, true).unwrap();
+        let st_norm = sess.paste_at_cursor("**bold** ", Some(true)).unwrap();
+        assert_eq!(st_norm.mode, "n");
+        assert_eq!(st_norm.lines, vec!["hello **bold** world"]);
+
+        // Simulate reparsePastedLines updating buffer with undojoin
+        let st_reparsed = sess
+            .set_buffer_with_cursor(&["hello bold world".to_string()], 0, 10, true)
+            .unwrap();
+        assert_eq!(st_reparsed.lines, vec!["hello bold world"]);
+
+        // Pressing 'u' once must undo both the reparse AND the paste back to original!
+        sess.call("nvim_input", vec![Value::from("u")]).unwrap();
+        let st_undone = sess.get_state().unwrap();
+        assert_eq!(st_undone.lines, vec!["hello world"]);
+
+        // Insert mode paste stays in Insert mode
+        sess.enter_insert_at(0, 5).unwrap();
+        let st_ins_paste = sess.paste_at_cursor(" dear", Some(true)).unwrap();
+        assert!(st_ins_paste.mode.starts_with('i'));
+        assert_eq!(st_ins_paste.lines, vec!["hello dear world"]);
+
+        // Visual replacement paste replaces selected range cleanly
+        sess.set_visual_selection(0, 6, 0, 9, "v").unwrap();
+        let st_vis_paste = sess.paste_at_cursor("my", None).unwrap();
+        assert_eq!(st_vis_paste.mode, "n");
+        assert_eq!(st_vis_paste.lines, vec!["hello my world"]);
+        assert_eq!(st_vis_paste.cursor_col_char, 7);
+
+        // Linewise Visual (V) Select All replacement paste
+        sess.set_lines(&["line 1".to_string(), "line 2".to_string()])
+            .unwrap();
+        sess.set_visual_selection(0, 0, 1, 0, "V").unwrap();
+        let st_vline_paste = sess.paste_at_cursor("replaced", None).unwrap();
+        assert_eq!(st_vline_paste.mode, "n");
+        assert_eq!(st_vline_paste.lines, vec!["replaced"]);
+        assert_eq!(st_vline_paste.cursor_col_char, 7);
+    }
+}
+

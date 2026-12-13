@@ -153,5 +153,46 @@ describe('createDefaultRegistry', () => {
     await reg.execute('view.fontSizeReset', ctx);
     expect(calls).toEqual(['increase', 'decrease', 'reset']);
   });
+
+  it('registers edit.copy, edit.cut, edit.paste, edit.delete, and edit.selectAll commands', async () => {
+    const calls: string[] = [];
+    const reg = createDefaultRegistry({
+      toggleViewMode: () => {},
+      switchViewMode: () => {},
+      toggleBold: () => {},
+      toggleItalic: () => {},
+      toggleCode: () => {},
+      newTab: () => {},
+      nextTab: () => {},
+      prevTab: () => {},
+      closeActiveTab: () => {},
+      toggleInspector: () => {},
+      copySelection: () => { calls.push('copy'); },
+      cutSelection: () => { calls.push('cut'); },
+      pasteClipboard: () => { calls.push('paste'); },
+      deleteSelection: () => { calls.push('delete'); },
+      selectAll: () => { calls.push('selectAll'); },
+    });
+
+    const ctx: CommandContext = {
+      activeTab: {
+        id: 'tab-1',
+        title: 'test.md',
+        viewMode: 'rendered',
+        rawMarkdown: '# Hi',
+        dirty: false,
+      },
+      cursor: { row: 0, col: 0 },
+      mode: 'n',
+      tabsCount: 1,
+      activeTabIndex: 0,
+    };
+
+    for (const id of ['edit.copy', 'edit.cut', 'edit.paste', 'edit.delete', 'edit.selectAll']) {
+      expect(reg.get(id)).toBeDefined();
+      await reg.execute(id, ctx);
+    }
+    expect(calls).toEqual(['copy', 'cut', 'paste', 'delete', 'selectAll']);
+  });
 });
 

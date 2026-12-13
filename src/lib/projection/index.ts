@@ -147,6 +147,17 @@ export function extractMarkdownRange(
     return lines;
   }
 
+  if (regtype === '\x16') {
+    const minCol = Math.max(0, Math.min(startColChar, endColChar));
+    const maxCol = Math.max(startColChar, endColChar);
+    const lines: string[] = [];
+    for (let r = sRow; r <= eRow; r++) {
+      const chars = model[r].chars.slice(minCol, maxCol + 1);
+      lines.push(serializeLine({ prefix: '', chars, raw: '', dirty: true }));
+    }
+    return lines;
+  }
+
   // Characterwise yank
   if (sRow === eRow) {
     const line = model[sRow];
@@ -218,6 +229,12 @@ function nextListPrefix(prefix: string): string {
   return '';
 }
 
+function lineStartsWithMarkdownPrefix(chars: StyledChar[]): boolean {
+  if (chars.length === 0) return false;
+  const text = chars.map((ch) => ch.c).join('');
+  return PREFIX_RE.test(text) || HR_RE.test(text);
+}
+
 export function applyProjected(model: ProjectedLine[], newLines: string[]): ProjectedLine[] {
   const oldFlat = Array.from(projectLines(model).join('\n'));
   const newFlat = Array.from(newLines.join('\n'));
@@ -286,15 +303,20 @@ export function applyProjected(model: ProjectedLine[], newLines: string[]): Proj
     ) {
       result.push(mk('', []));
     } else {
-      const firstPrefix = left.length || right.length === 0 ? model[sl].prefix : '';
+      const firstPrefix =
+        (left.length || right.length === 0) &&
+        !(left.length === 0 && lineStartsWithMarkdownPrefix(segs[0]))
+          ? model[sl].prefix
+          : '';
       const contPrefix = nextListPrefix(model[sl].prefix);
       result.push(mk(firstPrefix, [...left, ...segs[0]]));
       for (let i = 1; i < k; i++) {
-        result.push(mk(contPrefix, segs[i]));
+        const segPrefix = lineStartsWithMarkdownPrefix(segs[i]) ? '' : contPrefix;
+        result.push(mk(segPrefix, segs[i]));
       }
-      result.push(
-        mk(contPrefix || (left.length ? '' : model[el].prefix), [...segs[k], ...right])
-      );
+      const lastFallbackPrefix = contPrefix || (left.length ? '' : model[el].prefix);
+      const lastPrefix = lineStartsWithMarkdownPrefix(segs[k]) ? '' : lastFallbackPrefix;
+      result.push(mk(lastPrefix, [...segs[k], ...right]));
     }
   }
   return [...model.slice(0, sl), ...result, ...model.slice(el + 1)];
@@ -382,6 +404,72 @@ export function reparseCompletedLines(
         newCursorCol = Math.max(0, newCursorCol - Math.max(0, removedChars));
       }
       nextModel[i] = reparsed;
+      if (oldVisible !== newVisible) {
+        bufferChanged = true;
+      }
+    }
+  }
+
+  return { model: nextModel, bufferChanged, newCursorCol };
+}
+
+/**
+ * Reparses lines touched by a paste operation in Rendered View so inline/block markdown syntax
+ * becomes rendered immediately without waiting to leave the line or exit Insert mode.
+ */
+export function reparsePastedLines(
+  model: ProjectedLine[],
+  startRow: number,
+  endRow: number,
+  cursorRow: number,
+  cursorCol: number,
+  isInsert = true
+): ReparseOutcome {
+  if (model.length === 0) {
+    return { model, bufferChanged: false, newCursorCol: cursorCol };
+  }
+  const from = Math.max(0, Math.min(startRow, model.length - 1));
+  const to = Math.max(from, Math.min(endRow, model.length - 1));
+  let bufferChanged = false;
+  let newCursorCol = cursorCol;
+  const nextModel = [...model];
+
+  for (let i = from; i <= to; i++) {
+    const cur = nextModel[i];
+    if (!cur || cur.revealed || !cur.dirty) continue;
+
+    const rawLine = serializeLine({ ...cur, dirty: true });
+    const reparsed = parseLine(rawLine);
+    const oldVisible = cur.chars.map((x) => x.c).join('');
+    const newVisible = reparsed.chars.map((x) => x.c).join('');
+
+    const styleChanged =
+      reparsed.prefix !== cur.prefix ||
+      oldVisible !== newVisible ||
+      reparsed.chars.length !== cur.chars.length ||
+      reparsed.chars.some((ch, idx) => !cur.chars[idx] || !sameStyle(ch, cur.chars[idx]));
+
+    if (styleChanged) {
+      if (i === cursorRow) {
+        const prefixCodePoints = Array.from(reparsed.prefix).length;
+        const curPrefixCodePoints = Array.from(cur.prefix).length;
+        const rawPos = curPrefixCodePoints + cursorCol;
+        const rawChars = Array.from(rawLine);
+        const newLen = Array.from(newVisible).length;
+        if (rawPos <= prefixCodePoints) {
+          newCursorCol = 0;
+        } else if (isInsert) {
+          const bodyRawSlice = rawChars.slice(prefixCodePoints, rawPos).join('');
+          const bodyRenderedCol = parseLine(bodyRawSlice).chars.length;
+          newCursorCol = Math.max(0, Math.min(newLen, bodyRenderedCol));
+        } else {
+          const inclusiveEnd = Math.min(rawChars.length, rawPos + 1);
+          const bodyRawSlice = rawChars.slice(prefixCodePoints, inclusiveEnd).join('');
+          const bodyRenderedLen = parseLine(bodyRawSlice).chars.length;
+          newCursorCol = Math.max(0, Math.min(Math.max(0, newLen - 1), bodyRenderedLen - 1));
+        }
+      }
+      nextModel[i] = { ...reparsed, dirty: true };
       if (oldVisible !== newVisible) {
         bufferChanged = true;
       }

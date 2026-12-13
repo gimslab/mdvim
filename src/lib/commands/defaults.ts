@@ -24,6 +24,11 @@ export function createDefaultRegistry(actions: {
   saveFileAs?: () => void | Promise<void>;
   installCliPath?: () => void | Promise<void>;
   quitApp?: () => void | Promise<void>;
+  copySelection?: () => void | Promise<void>;
+  cutSelection?: () => void | Promise<void>;
+  pasteClipboard?: () => void | Promise<void>;
+  deleteSelection?: () => void | Promise<void>;
+  selectAll?: () => void | Promise<void>;
 }): CommandRegistry {
   const registry = new CommandRegistry();
 
@@ -126,6 +131,44 @@ export function createDefaultRegistry(actions: {
       category: 'Editor',
       defaultShortcut: 'Ctrl+M',
       action: () => actions.revealLine?.(),
+    },
+    {
+      id: 'edit.copy',
+      titleKo: '편집: 복사',
+      titleEn: 'Edit: Copy',
+      category: 'Editor',
+      defaultShortcut: 'Ctrl+C / Cmd+C',
+      action: () => actions.copySelection?.(),
+    },
+    {
+      id: 'edit.cut',
+      titleKo: '편집: 잘라내기',
+      titleEn: 'Edit: Cut',
+      category: 'Editor',
+      defaultShortcut: 'Ctrl+X / Cmd+X',
+      action: () => actions.cutSelection?.(),
+    },
+    {
+      id: 'edit.paste',
+      titleKo: '편집: 붙여넣기',
+      titleEn: 'Edit: Paste',
+      category: 'Editor',
+      defaultShortcut: 'Ctrl+V / Cmd+V',
+      action: () => actions.pasteClipboard?.(),
+    },
+    {
+      id: 'edit.delete',
+      titleKo: '편집: 선택 영역 삭제',
+      titleEn: 'Edit: Delete Selection',
+      category: 'Editor',
+      action: () => actions.deleteSelection?.(),
+    },
+    {
+      id: 'edit.selectAll',
+      titleKo: '편집: 모두 선택',
+      titleEn: 'Edit: Select All',
+      category: 'Editor',
+      action: () => actions.selectAll?.(),
     },
     {
       id: 'format.editLink',

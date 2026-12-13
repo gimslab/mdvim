@@ -17,9 +17,12 @@ export {
 
 export type ShortcutTarget = string; // Command ID, e.g. "view.toggleMode", "format.toggleBold", "palette.open", or "nvim"
 
+export type PlatformKind = 'macos' | 'linux' | 'windows';
+
 export interface ShortcutRule {
-  key: string; // e.g. "Ctrl+B", "Ctrl+Shift+P", "F1"
+  key: string; // e.g. "Ctrl+B", "Cmd+C", "Ctrl+Shift+P", "F1"
   when?: 'always' | 'normal' | 'insert' | 'visual';
+  os?: 'macos' | 'non-macos';
   command: ShortcutTarget;
 }
 
@@ -68,6 +71,17 @@ export const defaultConfig: MdvimConfig = {
     { key: 'Ctrl+Shift+S', when: 'always', command: 'file.saveAs' },
     { key: 'Ctrl+Q', when: 'always', command: 'app.quit' },
     { key: 'Alt+F4', when: 'always', command: 'app.quit' },
+    { key: 'Cmd+C', when: 'always', os: 'macos', command: 'edit.copy' },
+    { key: 'Cmd+X', when: 'always', os: 'macos', command: 'edit.cut' },
+    { key: 'Cmd+V', when: 'always', os: 'macos', command: 'edit.paste' },
+    { key: 'Cmd+A', when: 'always', os: 'macos', command: 'edit.selectAll' },
+    { key: 'Ctrl+C', when: 'visual', os: 'non-macos', command: 'edit.copy' },
+    { key: 'Ctrl+X', when: 'visual', os: 'non-macos', command: 'edit.cut' },
+    { key: 'Ctrl+V', when: 'visual', os: 'non-macos', command: 'edit.paste' },
+    { key: 'Ctrl+V', when: 'insert', os: 'non-macos', command: 'edit.paste' },
+    { key: 'Ctrl+Shift+C', when: 'always', os: 'non-macos', command: 'edit.copy' },
+    { key: 'Ctrl+Shift+X', when: 'always', os: 'non-macos', command: 'edit.cut' },
+    { key: 'Ctrl+Shift+V', when: 'always', os: 'non-macos', command: 'edit.paste' },
   ],
 };
 
@@ -96,7 +110,8 @@ function splitShortcutParts(key: string): string[] {
 export function normalizeKey(key: string): string {
   const mapped = splitShortcutParts(key).map((rawPart) => {
     const p = rawPart.toLowerCase();
-    if (p === 'cmd' || p === 'command' || p === 'meta' || p === 'super') return 'ctrl';
+    if (p === 'cmd' || p === 'command' || p === 'meta' || p === 'super') return 'cmd';
+    if (p === 'ctrl' || p === 'control') return 'ctrl';
     if (p === 'opt' || p === 'option') return 'alt';
     if (p === 'equal' || p === 'equals') return '=';
     if (p === 'plus' || p === 'add' || p === 'numpadadd') return '+';
@@ -117,6 +132,11 @@ export function normalizeKey(key: string): string {
   return Array.from(new Set(folded)).sort().join('\u0000');
 }
 
+export function foldCmdToCtrl(normKey: string): string {
+  const parts = normKey.split('\u0000').map((p) => (p === 'cmd' ? 'ctrl' : p));
+  return Array.from(new Set(parts)).sort().join('\u0000');
+}
+
 export interface KeyEventLike {
   ctrlKey: boolean;
   metaKey: boolean;
@@ -127,7 +147,8 @@ export interface KeyEventLike {
 }
 
 export function buildKeyComboFromEvent(e: KeyEventLike): string {
-  const hasCtrl = Boolean(e.ctrlKey || e.metaKey);
+  const hasCtrl = Boolean(e.ctrlKey);
+  const hasCmd = Boolean(e.metaKey);
   const hasAlt = Boolean(e.altKey);
   let hasShift = Boolean(e.shiftKey);
 
@@ -174,6 +195,7 @@ export function buildKeyComboFromEvent(e: KeyEventLike): string {
   }
 
   const parts: string[] = [];
+  if (hasCmd) parts.push('Cmd');
   if (hasCtrl) parts.push('Ctrl');
   if (hasAlt) parts.push('Alt');
   if (hasShift) parts.push('Shift');
@@ -294,18 +316,25 @@ export function serializeTomlConfig(cfg: MdvimConfig): string {
   return lines.join('\n');
 }
 
-export function resolveShortcut(
-  config: MdvimConfig,
-  combo: string,
-  mode: string
-): string | null {
-  const normCombo = normalizeKey(combo);
+function matchesPlatform(rule: ShortcutRule, platform: PlatformKind): boolean {
+  if (!rule.os) return true;
+  if (rule.os === 'macos') return platform === 'macos';
+  return platform !== 'macos';
+}
+
+function findMatchingRule(
+  rules: ShortcutRule[],
+  normTarget: string,
+  mode: string,
+  platform: PlatformKind
+): ShortcutRule | undefined {
   const isInsert = mode.startsWith('i');
-  const isVisual = mode.startsWith('v') || mode.startsWith('V');
+  const isVisual = mode.startsWith('v') || mode.startsWith('V') || mode.startsWith('\x16');
 
   // 1. Check mode-specific rule first
-  const specificRule = config.shortcuts.find((r) => {
-    if (normalizeKey(r.key) !== normCombo) return false;
+  const specificRule = rules.find((r) => {
+    if (!matchesPlatform(r, platform)) return false;
+    if (normalizeKey(r.key) !== normTarget) return false;
     if (isInsert && r.when === 'insert') return true;
     if (isVisual && r.when === 'visual') return true;
     if (!isInsert && !isVisual && r.when === 'normal') return true;
@@ -313,15 +342,43 @@ export function resolveShortcut(
   });
 
   if (specificRule) {
-    return specificRule.command;
+    return specificRule;
   }
 
   // 2. Check 'always' (global) rule
-  const globalRule = config.shortcuts.find(
-    (r) => (r.when === 'always' || !r.when) && normalizeKey(r.key) === normCombo
+  return rules.find(
+    (r) =>
+      matchesPlatform(r, platform) &&
+      (r.when === 'always' || !r.when) &&
+      normalizeKey(r.key) === normTarget
   );
+}
 
-  return globalRule ? globalRule.command : null;
+export function resolveShortcut(
+  config: MdvimConfig,
+  combo: string,
+  mode: string,
+  platform: PlatformKind = 'linux'
+): string | null {
+  const normCombo = normalizeKey(combo);
+  if (!normCombo) return null;
+
+  const exact = findMatchingRule(config.shortcuts, normCombo, mode, platform);
+  if (exact) {
+    return exact.command;
+  }
+
+  // Cross-platform defaults written with Ctrl (e.g. Ctrl+Q, Ctrl+S, Ctrl+=) also match Cmd on macOS,
+  // while non-macos-scoped rules (e.g. Ctrl+C/X/V) do not leak onto macOS.
+  if (normCombo.split('\u0000').includes('cmd')) {
+    const folded = foldCmdToCtrl(normCombo);
+    const fallback = findMatchingRule(config.shortcuts, folded, mode, platform);
+    if (fallback) {
+      return fallback.command;
+    }
+  }
+
+  return null;
 }
 
 export function mergeShortcutRules(

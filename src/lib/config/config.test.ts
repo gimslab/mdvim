@@ -147,7 +147,8 @@ describe('default shortcuts', () => {
 
   it('normalizes trailing plus and Shift+= cleanly', () => {
     expect(normalizeKey('Ctrl++')).toBe(normalizeKey('Ctrl+Shift+='));
-    expect(normalizeKey('Ctrl++')).toBe(normalizeKey('Cmd+NumpadAdd'));
+    expect(normalizeKey('Cmd++')).toBe(normalizeKey('Cmd+NumpadAdd'));
+    expect(normalizeKey('Ctrl++')).not.toBe(normalizeKey('Cmd++'));
     expect(normalizeKey('Ctrl+=')).not.toBe(normalizeKey('Ctrl++'));
   });
 });
@@ -159,7 +160,7 @@ describe('buildKeyComboFromEvent', () => {
     ).toBe('Ctrl+=');
     expect(
       buildKeyComboFromEvent({ ctrlKey: false, metaKey: true, altKey: false, shiftKey: true, key: '+', code: 'Equal' })
-    ).toBe('Ctrl++');
+    ).toBe('Cmd++');
     expect(
       buildKeyComboFromEvent({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: '+', code: 'NumpadAdd' })
     ).toBe('Ctrl++');
@@ -168,13 +169,16 @@ describe('buildKeyComboFromEvent', () => {
     ).toBe('Ctrl+-');
     expect(
       buildKeyComboFromEvent({ ctrlKey: false, metaKey: true, altKey: false, shiftKey: false, key: '-', code: 'NumpadSubtract' })
-    ).toBe('Ctrl+-');
+    ).toBe('Cmd+-');
     expect(
       buildKeyComboFromEvent({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: '0', code: 'Digit0' })
     ).toBe('Ctrl+0');
     expect(
       buildKeyComboFromEvent({ ctrlKey: false, metaKey: true, altKey: false, shiftKey: false, key: '0', code: 'Numpad0' })
-    ).toBe('Ctrl+0');
+    ).toBe('Cmd+0');
+    expect(
+      buildKeyComboFromEvent({ ctrlKey: false, metaKey: true, altKey: false, shiftKey: false, key: 'c', code: 'KeyC' })
+    ).toBe('Cmd+C');
   });
 
   it('returns empty string for unmodified =, +, -, and 0 so Vim motions and typing remain intact', () => {
@@ -193,3 +197,49 @@ describe('buildKeyComboFromEvent', () => {
   });
 });
 
+describe('platform-aware clipboard shortcuts', () => {
+  it('maps Cmd+C/X/V/A on macOS across all modes while keeping Ctrl+C/X/V/A pure Vim', () => {
+    for (const mode of ['n', 'i', 'v', 'V', '\x16']) {
+      expect(resolveShortcut(defaultConfig, 'Cmd+C', mode, 'macos')).toBe('edit.copy');
+      expect(resolveShortcut(defaultConfig, 'Cmd+X', mode, 'macos')).toBe('edit.cut');
+      expect(resolveShortcut(defaultConfig, 'Cmd+V', mode, 'macos')).toBe('edit.paste');
+      expect(resolveShortcut(defaultConfig, 'Cmd+A', mode, 'macos')).toBe('edit.selectAll');
+
+      // Pure Vim Ctrl keys must not be intercepted on macOS
+      expect(resolveShortcut(defaultConfig, 'Ctrl+C', mode, 'macos')).toBeNull();
+      expect(resolveShortcut(defaultConfig, 'Ctrl+X', mode, 'macos')).toBeNull();
+      expect(resolveShortcut(defaultConfig, 'Ctrl+V', mode, 'macos')).toBeNull();
+      expect(resolveShortcut(defaultConfig, 'Ctrl+A', mode, 'macos')).toBeNull();
+    }
+    expect(resolveShortcut(defaultConfig, 'Cmd++', 'n', 'macos')).toBe('view.fontSizeIncrease');
+    expect(resolveShortcut(defaultConfig, 'Cmd+Q', 'n', 'macos')).toBe('app.quit');
+  });
+
+  it('maps Linux/Windows clipboard shortcuts without clobbering Normal mode Ctrl+C/X/V/A', () => {
+    for (const platform of ['linux', 'windows'] as const) {
+      // Normal mode keeps Ctrl+C/X/V/A as pure Vim
+      expect(resolveShortcut(defaultConfig, 'Ctrl+C', 'n', platform)).toBeNull();
+      expect(resolveShortcut(defaultConfig, 'Ctrl+X', 'n', platform)).toBeNull();
+      expect(resolveShortcut(defaultConfig, 'Ctrl+V', 'n', platform)).toBeNull();
+      expect(resolveShortcut(defaultConfig, 'Ctrl+A', 'n', platform)).toBeNull();
+
+      // Visual modes (v, V, \x16) support Ctrl+C/X/V
+      for (const vmode of ['v', 'V', '\x16']) {
+        expect(resolveShortcut(defaultConfig, 'Ctrl+C', vmode, platform)).toBe('edit.copy');
+        expect(resolveShortcut(defaultConfig, 'Ctrl+X', vmode, platform)).toBe('edit.cut');
+        expect(resolveShortcut(defaultConfig, 'Ctrl+V', vmode, platform)).toBe('edit.paste');
+      }
+
+      // Insert mode supports Ctrl+V while preserving Ctrl+C/X if needed
+      expect(resolveShortcut(defaultConfig, 'Ctrl+V', 'i', platform)).toBe('edit.paste');
+      expect(resolveShortcut(defaultConfig, 'Ctrl+C', 'i', platform)).toBeNull();
+
+      // Ctrl+Shift+C/X/V work in all modes
+      for (const mode of ['n', 'i', 'v']) {
+        expect(resolveShortcut(defaultConfig, 'Ctrl+Shift+C', mode, platform)).toBe('edit.copy');
+        expect(resolveShortcut(defaultConfig, 'Ctrl+Shift+X', mode, platform)).toBe('edit.cut');
+        expect(resolveShortcut(defaultConfig, 'Ctrl+Shift+V', mode, platform)).toBe('edit.paste');
+      }
+    }
+  });
+});

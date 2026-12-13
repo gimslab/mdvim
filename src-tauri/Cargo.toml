@@ -17,3 +17,8 @@ tokio = { version = "1", features = ["full"] }
 libc = "0.2"
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
+arboard = { version = "3", default-features = false }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+

@@ -320,6 +320,8 @@ describe('list indentation layout', () => {
   });
 });
 
+import { reparsePastedLines as _rp } from './index';
+
 describe('formatInlineTitle', () => {
   it('strips .md and .markdown extensions and handles special titles', () => {
     expect(formatInlineTitle('261211(Fr) Transfer Daily Report.md')).toBe(
@@ -331,6 +333,44 @@ describe('formatInlineTitle', () => {
     expect(formatInlineTitle('untitled.md')).toBe('untitled');
     expect(formatInlineTitle('notes.txt')).toBe('notes.txt');
     expect(formatInlineTitle('[stdin]', true)).toBeNull();
+  });
+});
+
+describe('paste and blockwise projection helpers', () => {
+  it('extracts blockwise (\\x16) markdown range across lines', () => {
+    const model = parseMarkdown('ab**cd**ef\n123456');
+    const extracted = extractMarkdownRange(model, 0, 1, 1, 3, '\x16');
+    expect(extracted).toEqual(['b**cd**', '234']);
+  });
+
+  it('reparses pasted inline and block markdown immediately via reparsePastedLines', () => {
+    let model = parseMarkdown('hello ');
+    model = applyProjected(model, ['hello **world** and [site](https://example.com)']);
+    const out = _rp(model, 0, 0, 0, 48);
+    expect(out.bufferChanged).toBe(true);
+    expect(projectLines(out.model)).toEqual(['hello world and site']);
+    expect(out.model[0].chars[6].b).toBe(true);
+    expect(out.model[0].chars[16].href).toBe('https://example.com');
+    expect(out.newCursorCol).toBe(20);
+  });
+
+  it('avoids double-prefixing when pasting multi-line markdown list items inside a list', () => {
+    let model = parseMarkdown('- ');
+    model = applyProjected(model, ['- item A', '- item B']);
+    const out = _rp(model, 0, 1, 1, 8);
+    expect(serializeMarkdown(out.model)).toBe('- item A\n- item B');
+    expect(out.model[0].prefix).toBe('- ');
+    expect(out.model[1].prefix).toBe('- ');
+    expect(projectLines(out.model)).toEqual(['item A', 'item B']);
+  });
+
+  it('maps Normal-mode cursor on closing marker of pasted bold span to last rendered char', () => {
+    let model = parseMarkdown(' world');
+    model = applyProjected(model, ['**bold** world']);
+    // In Normal mode after pasting "**bold**", cursor sits on the closing '*' at col 7
+    const out = _rp(model, 0, 0, 0, 7, false);
+    expect(projectLines(out.model)).toEqual(['bold world']);
+    expect(out.newCursorCol).toBe(3); // 'd'
   });
 });
 

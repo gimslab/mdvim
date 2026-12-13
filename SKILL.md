@@ -180,6 +180,11 @@ node bin/mdvim-ctl.js insert-text "안녕하세요, AI가 작성한 마크다운
 | `tab.prev`        | `Tab` | Switch to previous Tab | `Ctrl+Shift+Tab` |
 | `tab.close`       | `Tab` | Close active Tab | `Ctrl+W` |
 | `app.quit`        | `Editor` | Auto-save dirty tabs and quit mdvim | `Ctrl+Q / Alt+F4` |
+| `edit.copy`       | `Editor` | Copy active Visual selection (Rich Markdown in Rendered View) to OS clipboard | `Ctrl+C / Cmd+C` |
+| `edit.cut`        | `Editor` | Cut active Visual selection to OS clipboard | `Ctrl+X / Cmd+X` |
+| `edit.paste`      | `Editor` | Paste OS clipboard text at cursor (or replace active Visual selection) | `Ctrl+V / Cmd+V` |
+| `edit.delete`     | `Editor` | Delete active Visual selection without overwriting clipboard | - |
+| `edit.selectAll`  | `Editor` | Select entire document in linewise Visual mode | `Cmd+A` (macOS) |
 | `editor.toggleInspector` | `Editor` | Toggle Markdown Inspector Sidebar | - |
 | `file.open`       | `Editor` | Open Markdown / Text file via native dialog | `Ctrl+O` |
 | `file.save`       | `Editor` | Save active file | `Ctrl+S` |

@@ -135,8 +135,11 @@ flowchart LR
 - 모든 액션은 고유 커맨드 ID로 정의되며, 어떤 단축키를 어느 모드(`normal`, `insert`, `visual`, `always`)에서 어떤 커맨드(또는 Neovim 자체 키)로 실행할지 **설정 파일(`config.toml`)에서 사용자가 자유롭게 커스터마이징 가능**해야 합니다.
 - **기본값**:
   - **`always` (전역)**: `Ctrl+Shift+P` (커맨드 팔레트 열기), `Ctrl+E` (뷰 모드 토글), `Ctrl+=` / `Ctrl++` / `Ctrl+NumpadAdd` (폰트 크기 확대 `+1px`, `view.fontSizeIncrease`), `Ctrl+-` / `Ctrl+NumpadSubtract` (폰트 크기 축소 `-1px`, `view.fontSizeDecrease`), `Ctrl+0` / `Ctrl+Numpad0` (폰트 크기 초기화, `view.fontSizeReset`), `Ctrl+S` (파일 저장), `Ctrl+M` (현재 줄 원본 보기, `edit.revealLine`), `Ctrl+Q` / `Cmd+Q` / `Alt+F4` (앱 종료, `app.quit`). `Ctrl+K`는 Vim의 디그래프 입력과 충돌하므로 사용하지 않습니다.
-  - **`normal` 모드**: `Ctrl+B`(페이지 위), `Ctrl+F`(페이지 아래), `Ctrl+R`(Redo), `Ctrl+V`(Visual Block) 등 표준 Vim 키를 Neovim에 우선 전달합니다.
-  - **`insert` 모드**: `Ctrl+B`(`format.toggleBold`), `Ctrl+I`(`format.toggleItalic`) 등을 서식 커맨드로 동작시킵니다.
+  - **`normal` 모드**: `Ctrl+B`(페이지 위), `Ctrl+F`(페이지 아래), `Ctrl+R`(Redo), `Ctrl+V`(Visual Block), `Ctrl+C`/`Ctrl+X`/`Ctrl+A` 등 표준 Vim 키를 Neovim에 우선 전달합니다.
+  - **`insert` 모드**: `Ctrl+B`(`format.toggleBold`), `Ctrl+I`(`format.toggleItalic`), `Ctrl+D`(`format.toggleStrikethrough`) 등을 서식 커맨드로 동작시킵니다.
+  - **OS 클립보드 단축키 (플랫폼·모드 친화적)**:
+    - **macOS (`always`)**: `Cmd+C`(`edit.copy`), `Cmd+X`(`edit.cut`), `Cmd+V`(`edit.paste`), `Cmd+A`(`edit.selectAll`)를 전역 지원하며, `Ctrl` 조합 키는 순수 Vim 키로 유지합니다.
+    - **Linux / Windows**: `visual` 모드(`v`/`V`/`Ctrl+V`)에서 `Ctrl+C`/`Ctrl+X`/`Ctrl+V`, `insert` 모드에서 `Ctrl+V`, 전역(`always`)에서 `Ctrl+Shift+C`/`Ctrl+Shift+X`/`Ctrl+Shift+V`를 지원하여 Normal 모드의 순수 Vim 키(`Ctrl+V` 블록 선택 등)와 충돌을 방지합니다.
 
 ---
 
@@ -164,6 +167,12 @@ flowchart LR
   - **즉각적인 반응성 (No Scroll Lag)**: 연속 키 입력(Key Repeat) 시 커서가 화면 밖으로 밀리지 않도록 애니메이션(`smooth`) 없이 즉시(`scrollTop` 직접 갱신) 스크롤합니다.
   - **마우스 휠 스크롤과의 조화**: 사용자가 마우스 휠/트랙패드로만 화면을 스크롤할 때는(커서 좌표가 변하지 않는 한) 강제로 커서 위치로 되돌리지 않으며, 이후 키보드로 커서를 이동하거나 입력할 때 다시 커서 위치로 뷰포트를 복귀시킵니다.
   - **탭별 커서 및 스크롤 위치 보존**: 탭 전환(`Ctrl+Tab`, 탭 클릭 등) 시 각 탭의 마지막 커서 위치(`cursorRow`, `cursorCol`)와 스크롤 위치(`scrollTop`)를 저장·복원하여 탭 이동 후에도 이전 작업 위치가 유지되도록 합니다.
+- **마우스 조작, Visual 선택 렌더링 및 우클릭 컨텍스트 메뉴 (`mouse=a` + OS 기본 동작)**:
+  - **클릭 커서 이동**: 렌더링 뷰·코드 뷰 모두에서 가변 폰트, 자동 줄바꿈, 한글/영문 혼용 텍스트에 대해 정확한 문자 좌표로 커서를 이동합니다. 단일 클릭은 현재 모드(Normal/Insert)를 유지하며, Visual/Command 모드는 해제하고 IME 조합 중 텍스트는 먼저 확정합니다. 체크박스 토글 및 링크 `Ctrl/Cmd+클릭`은 기존 동작을 유지합니다.
+  - **드래그 & 보조 선택 제스처**: 마우스 드래그(`v`), 더블클릭(단어 선택·확장), 트리플클릭(줄 단위 `V` 선택·확장), `Shift+클릭`(범위 확장), 드래그 중 뷰포트 상·하단 경계 자동 스크롤(`requestAnimationFrame`)을 지원합니다. 키보드 Visual(`v`, `V`, `Ctrl+V`)과 마우스 선택 모두 동일한 DOM 하이라이트(`.visual-sel`)로 렌더링됩니다.
+  - **Insert 모드 복귀 규칙**: Insert 모드에서 마우스 선택(드래그/더블클릭/트리플클릭/`Shift+클릭`)으로 Visual 모드에 진입한 뒤 복사·잘라내기·삭제·붙여넣기를 실행하면 완료 후 원래 Insert 모드로 자동 복귀합니다.
+  - **우클릭 컨텍스트 메뉴 & 가운데 버튼 붙여넣기**: 커스텀 플로팅 메뉴(잘라내기 · 복사 · 붙여넣기 · 삭제 · 모두 선택, `ko`/`en` 다국어·단축키 표시·경계 자동 보정)를 제공하며 선택 없음/읽기 전용 상태에 따라 항목을 비활성화합니다. 선택 영역 바깥 우클릭 시 클릭 위치로 커서를 이동하고, 안쪽 우클릭 시 선택을 유지합니다. 가운데 버튼(휠 클릭)은 클릭 위치로 커서를 이동한 뒤 Linux에서는 `PRIMARY` 버퍼(드래그 시 자동 동기화, 비어 있으면 일반 클립보드 폴백), macOS/Windows에서는 일반 클립보드 내용을 붙여넣습니다.
+  - **크로스플랫폼 클립보드 & Rich Markdown**: Rust `arboard` 네이티브 클립보드(`ClipboardState`)를 통해 외부 도구 없이 안정적으로 동작하며, 렌더링 뷰에서 복사/잘라내기 시 마크다운 원본 서식을 보존하고 붙여넣기 시 마크다운 문법을 즉시 파싱·렌더링(단일 `undojoin` 히스토리 통합)합니다.
 
 ### 6.2 파일 열기, 저장 및 외부 변경 감지
 - **단일 파일 중심 + 멀티 탭**: 폴더 트리(Vault) 없이 개별 파일을 여러 탭으로 열어 편집합니다(폴더 트리 지원은 추후 단계).
@@ -188,7 +197,7 @@ flowchart LR
 ## 7. 확장성: 커맨드 아키텍처, 커맨드 팔레트 & 외부 AI 개발 툴 제어
 
 ### 7.1 단일 커맨드 레지스트리 (Unified Command Registry)
-- 앱의 모든 액션은 고유 ID(예: `view.toggleMode`, `view.setMode`, `view.fontSizeIncrease`, `view.fontSizeDecrease`, `view.fontSizeReset`, `format.toggleBold`, `format.toggleItalic`, `format.toggleCode`, `format.toggleCheckbox`, `tab.new`, `tab.switch`, `tab.close`, `app.quit`, `file.open`, `file.save`, `editor.getDocument`, `editor.setDocument`, `editor.insertMarkdown`, `nvim.sendKeys`, `nvim.execCommand` 등)와 JSON 인자/반환 스키마를 가진 **Command**로 정의됩니다.
+- 앱의 모든 액션은 고유 ID(예: `view.toggleMode`, `view.setMode`, `view.fontSizeIncrease`, `view.fontSizeDecrease`, `view.fontSizeReset`, `format.toggleBold`, `format.toggleItalic`, `format.toggleCode`, `format.toggleCheckbox`, `edit.copy`, `edit.cut`, `edit.paste`, `edit.delete`, `edit.selectAll`, `tab.new`, `tab.switch`, `tab.close`, `app.quit`, `file.open`, `file.save`, `editor.getDocument`, `editor.setDocument`, `editor.insertMarkdown`, `nvim.sendKeys`, `nvim.execCommand` 등)와 JSON 인자/반환 스키마를 가진 **Command**로 정의됩니다.
 - UI 버튼, 단축키, 커맨드 팔레트, Neovim Ex 명령(`:Commands` 등), 외부 AI 개발 툴은 모두 동일한 Command Registry를 통해 액션을 수행합니다.
 
 ### 7.2 커맨드 팔레트 (Command Palette) 및 단축키 매핑

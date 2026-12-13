@@ -94,6 +94,11 @@
   - [x] 커서 DOM 요소(`.cursor-block`, `.cursor-bar`, 또는 `.line.active-line`) 좌표 기반 상·하단 경계 이탈 시 자동 스크롤 및 여유 마진(`28px`) 적용
   - [x] 마우스 휠 자유 스크롤 허용 및 키 입력/커서 이동 시 뷰포트 복귀
   - [x] 탭 전환 시 탭별 마지막 커서 위치(`cursorRow`, `cursorCol`) 및 스크롤 위치(`scrollTop`) 보존·복원
+- [x] **마우스 조작, Visual 선택 렌더링 & OS 기본 클립보드 연동** ([mouse/index.ts](file:///home/gim/projects/mdvim/src/lib/mouse/index.ts), [ContextMenu.svelte](file:///home/gim/projects/mdvim/src/components/ContextMenu.svelte)):
+  - [x] 클릭 커서 이동(`nvim_set_cursor`), 드래그(`v`), 더블클릭(단어), 트리플클릭(줄 `V`), `Shift+클릭`, 드래그 중 rAF 자동 스크롤
+  - [x] 키보드/마우스 Visual 선택(`v`, `V`, `Ctrl+V`) DOM 하이라이트 통합 렌더링(`visual_anchor`) 및 Insert 모드 복귀 지원
+  - [x] 커스텀 우클릭 컨텍스트 메뉴(잘라내기/복사/붙여넣기/삭제/모두 선택) 및 가운데 버튼 붙여넣기(Linux `PRIMARY` + `CLIPBOARD` 폴백)
+  - [x] Rust `arboard` 네이티브 OS 클립보드 연동, 렌더링 뷰 Rich Markdown 복사 & 즉시 파싱 붙여넣기(`undojoin`), 플랫폼별 클립보드 단축키
 
 ---
 
@@ -143,7 +148,8 @@
 
 | 날짜 | 주요 변경 내용 | 관련 커밋 |
 |---|---|---|
-| 2026-12-13 | 에디터 기본 폰트 크기(`12px`, `config.toml` `fontSize`) 및 동적 확대/축소/초기화 단축키(`Ctrl/Cmd+=`, `-`, `0`, `Ctrl/Cmd+마우스 휠`), 조건부 상태바 배지·플로팅 토스트 구현 | — |
+| 2026-12-13 | 마우스 조작(클릭/드래그/더블·트리플클릭/`Shift+클릭`/경계 자동 스크롤), Visual 선택 하이라이트 렌더링, 우클릭 컨텍스트 메뉴, 가운데 버튼(`PRIMARY`) 붙여넣기, `arboard` OS 클립보드 및 플랫폼별 단축키 구현 | — |
+| 2026-12-13 | 에디터 기본 폰트 크기(`12px`, `config.toml` `fontSize`) 및 동적 확대/축소/초기화 단축키(`Ctrl/Cmd+=`, `-`, `0`, `Ctrl/Cmd+마우스 휠`), 조건부 상태바 배지·플로팅 토스트 구현 | `27ee2c0` |
 | 2026-12-13 | 옵시디언 스타일 목록 들여쓰기(1단계 포함, 세로 가이드선, 체크박스/번호목록 정렬) 및 읽기 전용 인라인 문서 제목(`showInlineTitle`, `view.toggleInlineTitle`) 구현 | `547b3f3` |
 | 2026-11-12 | macOS(`Cmd+Q`), Windows/Linux(`Alt+F4`, `Ctrl+Q`) 등 OS별 앱 종료 단축키(`app.quit`) 및 창 종료 시 자동 저장 통합 처리 | `ac66181` |
 | 2026-11-12 | CLI 실행 환경 지원(`mdvim ~/docs/test.md`, `+line`, `+/pattern`, `-R`, `--wait`, `--code`, `stdin`/`stdout` 파이프라인, `mdvim ctl` 네이티브 통합, PATH 심볼릭 링크 자동 설치) 구현 | `9a8e08a` |

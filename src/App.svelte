@@ -11,6 +11,7 @@
     buildKeyComboFromEvent,
     normalizeFontSize,
     type MdvimConfig,
+    type PlatformKind,
   } from './lib/config';
   import {
     stepFontSize,
@@ -26,6 +27,7 @@
     extractMarkdownRange,
     applyProjected,
     reparseCompletedLines,
+    reparsePastedLines,
     isHorizontalRulePrefix,
     revealLine,
     renderedColToRawCol,
@@ -36,10 +38,33 @@
     type StyledChar,
     type LineListMeta,
   } from './lib/projection';
+  import {
+    isVisualMode,
+    toVisualKind,
+    normalizeVisualSelection,
+    isCellSelected,
+    isLineEmptySelected,
+    isPointInSelection,
+    extractPlainTextRange,
+    findWordBoundsAt,
+    expandWordSelection,
+    expandLineSelection,
+    computeDragAutoScrollDelta,
+    computeContextMenuItemStates,
+    resolveDocPosFromPoint,
+    type DocPos,
+    type VisualKind,
+    type VisualSelection,
+    type NormalizedRange,
+  } from './lib/mouse';
   import { scrollEditorCursorIntoView } from './lib/scroll';
   import { createDefaultRegistry } from './lib/commands/defaults';
   import type { CommandDefinition, CommandContext } from './lib/commands';
   import CommandPalette from './components/CommandPalette.svelte';
+  import ContextMenu, {
+    type ContextMenuActionId,
+    type ContextMenuItem,
+  } from './components/ContextMenu.svelte';
 
   interface YankEvent {
     regname: string;
@@ -63,6 +88,7 @@
     cmdpos?: number;
     last_yank?: YankEvent | null;
     ex_command?: string | null;
+    visual_anchor?: { row: number; col_char: number } | null;
   }
 
   interface TabDoc {
@@ -103,7 +129,10 @@
   interface RenderSegment {
     text: string;
     cls: string;
+    colStart: number;
+    colLen: number;
     isPreedit?: boolean;
+    isPlaceholder?: boolean;
     href?: string;
   }
 
@@ -120,6 +149,11 @@
   let fontSizeToast = $state<string | null>(null);
   let fontSizeToastTimer: ReturnType<typeof setTimeout> | null = null;
   const wheelZoomAccumulator = createWheelZoomAccumulator();
+  let currentPlatform = $state<PlatformKind>('linux');
+  let returnToInsertAfterVisual = $state(false);
+  let contextMenu = $state<{ x: number; y: number } | null>(null);
+  let isMouseDragging = $state(false);
+  let lastClickPastLineEnd = false;
 
   function showNotice(text: string, durationMs = 4000) {
     statusNotice = text;
@@ -209,6 +243,7 @@
   let editorPaneEl: HTMLElement | undefined = $state();
 
   function scrollCursorIntoView() {
+    if (isMouseDragging) return;
     scrollEditorCursorIntoView(editorPaneEl, nvimState.cursor_row, nvimState.lines.length);
     if (activeTab && editorPaneEl) {
       activeTab.scrollTop = editorPaneEl.scrollTop;
@@ -231,6 +266,22 @@
     return rpcQueue;
   }
 
+  let activeVisualSelection = $derived.by<VisualSelection | null>(() => {
+    const vk = toVisualKind(nvimState.mode);
+    if (!vk || !nvimState.visual_anchor) return null;
+    return {
+      mode: vk,
+      anchor: {
+        row: nvimState.visual_anchor.row,
+        col: nvimState.visual_anchor.col_char,
+      },
+      head: {
+        row: nvimState.cursor_row,
+        col: nvimState.cursor_col_char,
+      },
+    };
+  });
+
   /**
    * Builds contiguous segments for a line WITHOUT any template whitespace between characters,
    * eliminating the wide letter-spacing bug caused by white-space: pre-wrap.
@@ -242,16 +293,35 @@
     const isInsert = nvimState.mode.startsWith('i');
     const modelChars: StyledChar[] | undefined =
       activeTab.viewMode === 'rendered' ? activeTab.mdModel[rowIdx]?.chars : undefined;
+    const sel = activeVisualSelection;
 
     const segments: RenderSegment[] = [];
 
-    function pushSeg(text: string, cls: string, isPreedit = false, href?: string) {
+    function pushSeg(
+      text: string,
+      cls: string,
+      colStart: number,
+      colLen: number,
+      isPreedit = false,
+      isPlaceholder = false,
+      href?: string
+    ) {
       if (!text) return;
       const last = segments[segments.length - 1];
-      if (last && !last.isPreedit && !isPreedit && last.cls === cls && last.href === href) {
+      if (
+        last &&
+        !last.isPreedit &&
+        !isPreedit &&
+        !last.isPlaceholder &&
+        !isPlaceholder &&
+        last.cls === cls &&
+        last.href === href &&
+        last.colStart + last.colLen === colStart
+      ) {
         last.text += text;
+        last.colLen += colLen;
       } else {
-        segments.push({ text, cls, isPreedit, href });
+        segments.push({ text, cls, colStart, colLen, isPreedit, isPlaceholder, href });
       }
     }
 
@@ -259,7 +329,7 @@
       const isCursor = isActiveRow && colIdx === cursorCol;
 
       if (isCursor && isComposing && preeditText) {
-        pushSeg(preeditText, 'preedit', true);
+        pushSeg(preeditText, 'preedit', colIdx, 0, true, true);
       }
 
       if (colIdx < chars.length) {
@@ -271,20 +341,33 @@
         if (mc?.code) classes.push('code-run');
         if (mc?.href) classes.push('link-run');
         if (activeTab.mdModel[rowIdx]?.revealed) classes.push('raw-run');
+        if (isCellSelected(rowIdx, colIdx, chars.length, sel)) classes.push('visual-sel');
         if (isCursor) classes.push(isInsert ? 'cursor-bar' : 'cursor-block');
-        pushSeg(chars[colIdx], classes.join(' '), false, mc?.href);
+        pushSeg(chars[colIdx], classes.join(' '), colIdx, 1, false, false, mc?.href);
       } else if (isCursor) {
-        pushSeg('\u00A0', isInsert ? 'cursor-bar' : 'cursor-block');
+        const classes: string[] = [isInsert ? 'cursor-bar' : 'cursor-block'];
+        if (isLineEmptySelected(rowIdx, chars.length, sel)) classes.push('visual-sel');
+        pushSeg('\u00A0', classes.join(' '), colIdx, 0, false, true);
       }
     }
 
     if (segments.length === 0) {
-      segments.push({ text: '\u00A0', cls: '' });
+      const cls = isLineEmptySelected(rowIdx, 0, sel) ? 'visual-sel' : '';
+      segments.push({
+        text: '\u00A0',
+        cls,
+        colStart: 0,
+        colLen: 0,
+        isPlaceholder: true,
+      });
     }
     return segments;
   }
 
   async function loadTabIntoNvim(tab: TabDoc, row = 0, col = 0, restoreScrollTop?: number) {
+    contextMenu = null;
+    returnToInsertAfterVisual = false;
+    lastClickPastLineEnd = false;
     const targetLines =
       tab.viewMode === 'rendered'
         ? projectLines(tab.mdModel)
@@ -305,7 +388,10 @@
     imeInputEl?.focus();
   }
 
-  async function syncFromNvimState(state: NvimState) {
+  async function syncFromNvimState(
+    state: NvimState,
+    options?: { joinUndoOnReparse?: boolean }
+  ) {
     const prevRow = nvimState.cursor_row;
     const prevMode = nvimState.mode;
     const tab = tabs[activeTabIndex];
@@ -327,13 +413,14 @@
             lines: projectLines(updatedModel),
             cursorRow: state.cursor_row,
             cursorColChar: outcome.newCursorCol,
+            ...(options?.joinUndoOnReparse ? { joinUndo: true } : {}),
           });
         }
       }
       tab.mdModel = updatedModel;
 
-      // If a yank operation occurred in rendered mode, overwrite register with source markdown
-      if (state.last_yank) {
+      // If a yank operation occurred in rendered mode (excluding blackhole "_"), overwrite register with source markdown
+      if (state.last_yank && state.last_yank.regname !== '_') {
         const y = state.last_yank;
         const mdLines = extractMarkdownRange(
           tab.mdModel,
@@ -382,6 +469,262 @@
   function sendNvimPaste(text: string) {
     return enqueueRpc(async () => {
       const st = await invoke<NvimState>('nvim_paste_text', { text });
+      await syncFromNvimState(st);
+    });
+  }
+
+  async function commitImeDirect(): Promise<void> {
+    if (isComposing && imeInputEl) {
+      const pending = preeditText;
+      isComposing = false;
+      preeditText = '';
+      pendingEnterAfterComposition = false;
+      imeInputEl.blur();
+      imeInputEl.value = '';
+      imeInputEl.focus({ preventScroll: true });
+      if (pending && nvimState.mode.startsWith('i')) {
+        const st = await invoke<NvimState>('nvim_paste_text', { text: pending });
+        await syncFromNvimState(st);
+      }
+    }
+  }
+
+  function extractActiveSelectionText(
+    sel: VisualSelection | null = activeVisualSelection
+  ): {
+    text: string;
+    lines: string[];
+    regtype: VisualKind;
+    norm: NormalizedRange;
+  } | null {
+    if (!sel) return null;
+    const norm = normalizeVisualSelection(sel);
+    const tab = tabs[activeTabIndex];
+    if (!tab) return null;
+
+    if (tab.viewMode === 'rendered') {
+      const mdLines = extractMarkdownRange(
+        tab.mdModel,
+        norm.start.row,
+        norm.start.col,
+        norm.end.row,
+        norm.end.col,
+        norm.mode
+      );
+      return {
+        text: mdLines.join('\n'),
+        lines: mdLines,
+        regtype: norm.mode,
+        norm,
+      };
+    }
+
+    const plain = extractPlainTextRange(nvimState.lines, sel);
+    return {
+      text: plain,
+      lines: plain.split('\n'),
+      regtype: norm.mode,
+      norm,
+    };
+  }
+
+  function copySelection() {
+    return enqueueRpc(async () => {
+      const extracted = extractActiveSelectionText();
+      if (!extracted) return;
+      await invoke('app_clipboard_write', {
+        text: extracted.text,
+        selection: 'clipboard',
+      }).catch((err) => console.warn('Clipboard write failed:', err));
+      await invoke('nvim_set_register', {
+        regname: '',
+        lines: extracted.lines,
+        regtype: extracted.regtype,
+      }).catch(() => {});
+
+      const shouldReturnInsert = returnToInsertAfterVisual;
+      returnToInsertAfterVisual = false;
+
+      if (isVisualMode(nvimState.mode)) {
+        const st = await invoke<NvimState>('nvim_input', { keys: '<Esc>' });
+        await syncFromNvimState(st);
+      }
+
+      if (shouldReturnInsert) {
+        const targetRow = extracted.norm.end.row;
+        const targetCol =
+          extracted.norm.mode === 'V'
+            ? Array.from(nvimState.lines[targetRow] ?? '').length
+            : extracted.norm.end.col + 1;
+        const stIns = await invoke<NvimState>('nvim_enter_insert_at', {
+          row: targetRow,
+          colChar: targetCol,
+        });
+        await syncFromNvimState(stIns);
+      }
+    });
+  }
+
+  function cutSelection() {
+    return enqueueRpc(async () => {
+      const tab = tabs[activeTabIndex];
+      if (!tab || tab.readonly) return;
+      const extracted = extractActiveSelectionText();
+      if (!extracted) return;
+
+      await invoke('app_clipboard_write', {
+        text: extracted.text,
+        selection: 'clipboard',
+      }).catch((err) => console.warn('Clipboard write failed:', err));
+
+      const shouldReturnInsert = returnToInsertAfterVisual;
+      returnToInsertAfterVisual = false;
+
+      const stDel = await invoke<NvimState>('nvim_input', { keys: '"_d' });
+      await syncFromNvimState(stDel);
+
+      await invoke('nvim_set_register', {
+        regname: '',
+        lines: extracted.lines,
+        regtype: extracted.regtype,
+      }).catch(() => {});
+
+      if (shouldReturnInsert) {
+        const stIns = await invoke<NvimState>('nvim_enter_insert_at', {
+          row: extracted.norm.start.row,
+          colChar: extracted.norm.start.col,
+        });
+        await syncFromNvimState(stIns);
+      }
+    });
+  }
+
+  function deleteSelection() {
+    return enqueueRpc(async () => {
+      const tab = tabs[activeTabIndex];
+      if (!tab || tab.readonly || !activeVisualSelection) return;
+      const norm = normalizeVisualSelection(activeVisualSelection);
+
+      const shouldReturnInsert = returnToInsertAfterVisual;
+      returnToInsertAfterVisual = false;
+
+      const stDel = await invoke<NvimState>('nvim_input', { keys: '"_d' });
+      await syncFromNvimState(stDel);
+
+      if (shouldReturnInsert) {
+        const stIns = await invoke<NvimState>('nvim_enter_insert_at', {
+          row: norm.start.row,
+          colChar: norm.start.col,
+        });
+        await syncFromNvimState(stIns);
+      }
+    });
+  }
+
+  async function pasteLiteralTextDirect(
+    rawText: string,
+    beforeCursorHint?: boolean
+  ): Promise<void> {
+    const tab = tabs[activeTabIndex];
+    if (!tab || tab.readonly) return;
+
+    const text = rawText.replace(/\r\n?/g, '\n');
+    if (!text) return;
+
+    const wasInsert = nvimState.mode.startsWith('i') || returnToInsertAfterVisual;
+    const norm = activeVisualSelection
+      ? normalizeVisualSelection(activeVisualSelection)
+      : null;
+    const startRow = norm ? norm.start.row : nvimState.cursor_row;
+    const beforeCursor =
+      beforeCursorHint !== undefined ? beforeCursorHint : !lastClickPastLineEnd;
+
+    returnToInsertAfterVisual = false;
+    lastClickPastLineEnd = false;
+
+    const st = await invoke<NvimState>('nvim_paste_at_cursor', {
+      text,
+      beforeCursor,
+    });
+    await syncFromNvimState(st, { joinUndoOnReparse: true });
+
+    if (tab.viewMode === 'rendered') {
+      const lineCount = text.split('\n').length;
+      const endRow = startRow + lineCount - 1;
+      const outcome = reparsePastedLines(
+        tab.mdModel,
+        startRow,
+        endRow,
+        nvimState.cursor_row,
+        nvimState.cursor_col_char,
+        nvimState.mode.startsWith('i')
+      );
+      if (outcome.model !== tab.mdModel) {
+        tab.mdModel = outcome.model;
+        tab.dirty = true;
+        scheduleDebouncedAutoSave(tab);
+      }
+      if (outcome.bufferChanged) {
+        const st2 = await invoke<NvimState>('nvim_set_buffer', {
+          lines: projectLines(outcome.model),
+          cursorRow: nvimState.cursor_row,
+          cursorColChar: outcome.newCursorCol,
+          joinUndo: true,
+        });
+        nvimState = st2;
+        tab.cursorRow = st2.cursor_row;
+        tab.cursorCol = st2.cursor_col_char;
+        await tick();
+        scrollCursorIntoView();
+      }
+    }
+
+    if (wasInsert && !nvimState.mode.startsWith('i')) {
+      const curLineLen = Array.from(nvimState.lines[nvimState.cursor_row] ?? '').length;
+      const targetCol = curLineLen > 0 ? nvimState.cursor_col_char + 1 : 0;
+      const stIns = await invoke<NvimState>('nvim_enter_insert_at', {
+        row: nvimState.cursor_row,
+        colChar: targetCol,
+      });
+      await syncFromNvimState(stIns);
+    }
+  }
+
+  async function pasteFromClipboardDirect(
+    source: 'clipboard' | 'primary' = 'clipboard',
+    beforeCursorHint?: boolean
+  ): Promise<void> {
+    const tab = tabs[activeTabIndex];
+    if (!tab || tab.readonly) return;
+    await commitImeDirect();
+    const raw = await invoke<string>('app_clipboard_read', {
+      selection: source,
+    }).catch(() => '');
+    if (!raw) return;
+    await pasteLiteralTextDirect(raw, beforeCursorHint);
+  }
+
+  function pasteFromClipboard(
+    source: 'clipboard' | 'primary' = 'clipboard',
+    beforeCursorHint?: boolean
+  ) {
+    return enqueueRpc(() => pasteFromClipboardDirect(source, beforeCursorHint));
+  }
+
+  function selectAllDocument() {
+    return enqueueRpc(async () => {
+      await commitImeDirect();
+      if (nvimState.mode.startsWith('i')) {
+        returnToInsertAfterVisual = true;
+      }
+      const lastRow = Math.max(0, nvimState.lines.length - 1);
+      const st = await invoke<NvimState>('nvim_set_visual_selection', {
+        anchorRow: 0,
+        anchorColChar: 0,
+        headRow: lastRow,
+        headColChar: 0,
+        visualMode: 'V',
+      });
       await syncFromNvimState(st);
     });
   }
@@ -1238,6 +1581,11 @@
     saveFileAs: () => saveFileAs(),
     installCliPath: () => installCliToPath(),
     quitApp: () => quitAllTabs(false, true, false),
+    copySelection: () => copySelection(),
+    cutSelection: () => cutSelection(),
+    pasteClipboard: () => pasteFromClipboard('clipboard'),
+    deleteSelection: () => deleteSelection(),
+    selectAll: () => selectAllDocument(),
   });
 
   async function refreshRecentFileCommands() {
@@ -1276,6 +1624,517 @@
     tabsCount: tabs.length,
     activeTabIndex,
   });
+
+  let contextMenuItems = $derived.by<ContextMenuItem[]>(() => {
+    const hasSelection = Boolean(activeVisualSelection);
+    const isReadonly = Boolean(activeTab?.readonly);
+    const hasContent = nvimState.lines.length > 1 || (nvimState.lines[0]?.length ?? 0) > 0;
+    const states = computeContextMenuItemStates(hasSelection, isReadonly, hasContent);
+    const isMac = currentPlatform === 'macos';
+    return [
+      {
+        id: 'cut',
+        label: msg.ctxCut,
+        shortcut: isMac ? '⌘X' : isVisualMode(nvimState.mode) ? 'Ctrl+X' : 'Ctrl+Shift+X',
+        disabled: states.cutDisabled,
+      },
+      {
+        id: 'copy',
+        label: msg.ctxCopy,
+        shortcut: isMac ? '⌘C' : isVisualMode(nvimState.mode) ? 'Ctrl+C' : 'Ctrl+Shift+C',
+        disabled: states.copyDisabled,
+      },
+      {
+        id: 'paste',
+        label: msg.ctxPaste,
+        shortcut: isMac
+          ? '⌘V'
+          : isVisualMode(nvimState.mode) || nvimState.mode.startsWith('i')
+            ? 'Ctrl+V'
+            : 'Ctrl+Shift+V',
+        disabled: states.pasteDisabled,
+      },
+      {
+        id: 'delete',
+        label: msg.ctxDelete,
+        disabled: states.deleteDisabled,
+      },
+      {
+        id: 'selectAll',
+        label: msg.ctxSelectAll,
+        shortcut: isMac ? '⌘A' : undefined,
+        disabled: states.selectAllDisabled,
+        separatorBefore: true,
+      },
+    ];
+  });
+
+  function handleContextMenuAction(actionId: ContextMenuActionId) {
+    contextMenu = null;
+    imeInputEl?.focus({ preventScroll: true });
+    if (actionId === 'cut') {
+      cutSelection();
+    } else if (actionId === 'copy') {
+      copySelection();
+    } else if (actionId === 'paste') {
+      pasteFromClipboard('clipboard');
+    } else if (actionId === 'delete') {
+      deleteSelection();
+    } else if (actionId === 'selectAll') {
+      selectAllDocument();
+    }
+  }
+
+  interface DragSession {
+    kind: 'char' | 'word' | 'line';
+    startX: number;
+    startY: number;
+    lastClientX: number;
+    lastClientY: number;
+    moved: boolean;
+    startedInInsert: boolean;
+    anchorPos: DocPos;
+    anchorWord?: { row: number; start: number; end: number };
+    pendingTarget: { anchor: DocPos; head: DocPos; mode: VisualKind } | null;
+    inFlight: boolean;
+    rafId: number | null;
+    onMove: (ev: MouseEvent) => void;
+    onUp: (ev: MouseEvent) => void;
+  }
+
+  let activeDrag: DragSession | null = null;
+
+  function clampDragPointToPane(
+    paneEl: HTMLElement,
+    clientX: number,
+    clientY: number
+  ): { x: number; y: number } {
+    const rect = paneEl.getBoundingClientRect();
+    return {
+      x: Math.max(rect.left + 2, Math.min(rect.right - 2, clientX)),
+      y: Math.max(rect.top + 2, Math.min(rect.bottom - 2, clientY)),
+    };
+  }
+
+  function flushDragSelection() {
+    if (!activeDrag || activeDrag.inFlight || !activeDrag.pendingTarget) return;
+    const target = activeDrag.pendingTarget;
+    activeDrag.pendingTarget = null;
+    activeDrag.inFlight = true;
+    const session = activeDrag;
+
+    enqueueRpc(async () => {
+      try {
+        const st = await invoke<NvimState>('nvim_set_visual_selection', {
+          anchorRow: target.anchor.row,
+          anchorColChar: target.anchor.col,
+          headRow: target.head.row,
+          headColChar: target.head.col,
+          visualMode: target.mode,
+        });
+        await syncFromNvimState(st);
+      } finally {
+        session.inFlight = false;
+        if (activeDrag === session && session.pendingTarget) {
+          flushDragSelection();
+        }
+      }
+    });
+  }
+
+  function updateDragTargetAtPoint(clientX: number, clientY: number) {
+    if (!activeDrag || !editorPaneEl) return;
+    const clamped = clampDragPointToPane(editorPaneEl, clientX, clientY);
+    const hit = resolveDocPosFromPoint(
+      editorPaneEl,
+      clamped.x,
+      clamped.y,
+      nvimState.lines,
+      false
+    );
+
+    let target: { anchor: DocPos; head: DocPos; mode: VisualKind };
+    if (activeDrag.kind === 'line') {
+      const exp = expandLineSelection(activeDrag.anchorPos.row, hit.pos.row);
+      target = { anchor: exp.anchor, head: exp.head, mode: 'V' };
+    } else if (activeDrag.kind === 'word' && activeDrag.anchorWord) {
+      const exp = expandWordSelection(nvimState.lines, activeDrag.anchorWord, hit.pos);
+      target = { anchor: exp.anchor, head: exp.head, mode: 'v' };
+    } else {
+      target = { anchor: activeDrag.anchorPos, head: hit.pos, mode: 'v' };
+    }
+
+    activeDrag.pendingTarget = target;
+    flushDragSelection();
+  }
+
+  function stopDragSession() {
+    if (!activeDrag) return;
+    if (activeDrag.rafId !== null) {
+      cancelAnimationFrame(activeDrag.rafId);
+      activeDrag.rafId = null;
+    }
+    window.removeEventListener('mousemove', activeDrag.onMove, true);
+    window.removeEventListener('mouseup', activeDrag.onUp, true);
+    activeDrag = null;
+    isMouseDragging = false;
+  }
+
+  function startDragAutoScrollLoop(session: DragSession) {
+    if (session.rafId !== null) return;
+    const step = () => {
+      if (activeDrag !== session || !editorPaneEl) return;
+      const rect = editorPaneEl.getBoundingClientRect();
+      const delta = computeDragAutoScrollDelta(session.lastClientY, rect.top, rect.bottom);
+      if (delta !== 0) {
+        const prevTop = editorPaneEl.scrollTop;
+        const maxTop = Math.max(0, editorPaneEl.scrollHeight - editorPaneEl.clientHeight);
+        const nextTop = Math.max(0, Math.min(maxTop, prevTop + delta));
+        if (nextTop !== prevTop) {
+          editorPaneEl.scrollTop = nextTop;
+          if (activeTab) activeTab.scrollTop = nextTop;
+          if (session.moved) {
+            updateDragTargetAtPoint(session.lastClientX, session.lastClientY);
+          }
+        }
+      }
+      session.rafId = requestAnimationFrame(step);
+    };
+    session.rafId = requestAnimationFrame(step);
+  }
+
+  function startDragSession(
+    kind: 'char' | 'word' | 'line',
+    startX: number,
+    startY: number,
+    startedInInsert: boolean,
+    anchorPos: DocPos,
+    anchorWord: { row: number; start: number; end: number } | undefined,
+    initiallyMoved: boolean,
+    initialTarget?: { anchor: DocPos; head: DocPos; mode: VisualKind }
+  ) {
+    stopDragSession();
+    if (initiallyMoved) {
+      isMouseDragging = true;
+    }
+
+    const session: DragSession = {
+      kind,
+      startX,
+      startY,
+      lastClientX: startX,
+      lastClientY: startY,
+      moved: initiallyMoved,
+      startedInInsert,
+      anchorPos,
+      anchorWord,
+      pendingTarget: initialTarget ?? null,
+      inFlight: false,
+      rafId: null,
+      onMove: (ev: MouseEvent) => {
+        if (activeDrag !== session) return;
+        session.lastClientX = ev.clientX;
+        session.lastClientY = ev.clientY;
+        if (!session.moved) {
+          if (Math.hypot(ev.clientX - session.startX, ev.clientY - session.startY) < 4) {
+            return;
+          }
+          session.moved = true;
+          isMouseDragging = true;
+          if (session.startedInInsert) {
+            returnToInsertAfterVisual = true;
+          }
+          startDragAutoScrollLoop(session);
+        }
+        updateDragTargetAtPoint(ev.clientX, ev.clientY);
+      },
+      onUp: (ev: MouseEvent) => {
+        if (activeDrag !== session) return;
+        const didSelect = session.moved;
+        if (didSelect) {
+          session.lastClientX = ev.clientX;
+          session.lastClientY = ev.clientY;
+          updateDragTargetAtPoint(ev.clientX, ev.clientY);
+        }
+        const finalPending = didSelect ? session.pendingTarget : null;
+        session.pendingTarget = null;
+        stopDragSession();
+        if (finalPending) {
+          enqueueRpc(async () => {
+            const st = await invoke<NvimState>('nvim_set_visual_selection', {
+              anchorRow: finalPending.anchor.row,
+              anchorColChar: finalPending.anchor.col,
+              headRow: finalPending.head.row,
+              headColChar: finalPending.head.col,
+              visualMode: finalPending.mode,
+            });
+            await syncFromNvimState(st);
+          });
+        }
+        if (currentPlatform === 'linux' && didSelect) {
+          enqueueRpc(async () => {
+            const extracted = extractActiveSelectionText();
+            if (extracted && extracted.text.length > 0) {
+              await invoke('app_clipboard_write', {
+                text: extracted.text,
+                selection: 'primary',
+              }).catch(() => {});
+            }
+          });
+        }
+        imeInputEl?.focus({ preventScroll: true });
+      },
+    };
+
+    activeDrag = session;
+    window.addEventListener('mousemove', session.onMove, true);
+    window.addEventListener('mouseup', session.onUp, true);
+
+    if (initiallyMoved) {
+      startDragAutoScrollLoop(session);
+      flushDragSelection();
+    }
+  }
+
+  function handleEditorMouseDown(e: MouseEvent) {
+    if (showCommandPalette || linkDialog) return;
+    const targetEl = e.target instanceof Element ? e.target : null;
+    if (!targetEl || !editorPaneEl) return;
+    if (targetEl.closest('.task-checkbox') || targetEl.closest('.inline-title')) return;
+    if ((e.ctrlKey || e.metaKey) && targetEl.closest('.link-run[data-href]')) return;
+
+    if (e.button === 1) {
+      e.preventDefault();
+      contextMenu = null;
+      imeInputEl?.focus({ preventScroll: true });
+      const clickX = e.clientX;
+      const clickY = e.clientY;
+      enqueueRpc(async () => {
+        await commitImeDirect();
+        const allowPastEnd = nvimState.mode.startsWith('i');
+        const hit = resolveDocPosFromPoint(
+          editorPaneEl!,
+          clickX,
+          clickY,
+          nvimState.lines,
+          allowPastEnd
+        );
+        returnToInsertAfterVisual = false;
+        lastClickPastLineEnd = hit.pastLineEnd;
+        const st = await invoke<NvimState>('nvim_set_cursor', {
+          row: hit.pos.row,
+          colChar: hit.pos.col,
+          exitVisual: true,
+        });
+        await syncFromNvimState(st);
+        if (!activeTab?.readonly) {
+          await pasteFromClipboardDirect('primary', !hit.pastLineEnd);
+        }
+      });
+      return;
+    }
+
+    if (e.button !== 0) return;
+
+    e.preventDefault();
+    contextMenu = null;
+    imeInputEl?.focus({ preventScroll: true });
+
+    const clickX = e.clientX;
+    const clickY = e.clientY;
+    const shiftKey = e.shiftKey;
+    const detail = e.detail;
+    const startedInInsert =
+      nvimState.mode.startsWith('i') ||
+      (isVisualMode(nvimState.mode) && returnToInsertAfterVisual);
+
+    if (shiftKey) {
+      const hit = resolveDocPosFromPoint(editorPaneEl, clickX, clickY, nvimState.lines, false);
+      const existingSel = activeVisualSelection;
+      const anchor: DocPos = existingSel
+        ? existingSel.anchor
+        : {
+            row: nvimState.cursor_row,
+            col: Math.min(
+              nvimState.cursor_col_char,
+              Math.max(0, Array.from(nvimState.lines[nvimState.cursor_row] ?? '').length - 1)
+            ),
+          };
+      const visualMode: VisualKind = existingSel?.mode ?? 'v';
+      if (startedInInsert) {
+        returnToInsertAfterVisual = true;
+      }
+      enqueueRpc(async () => {
+        await commitImeDirect();
+      });
+      startDragSession(
+        visualMode === 'V' ? 'line' : 'char',
+        clickX,
+        clickY,
+        startedInInsert,
+        anchor,
+        undefined,
+        true,
+        { anchor, head: hit.pos, mode: visualMode }
+      );
+      return;
+    }
+
+    if (detail >= 3) {
+      const hit = resolveDocPosFromPoint(editorPaneEl, clickX, clickY, nvimState.lines, false);
+      if (startedInInsert) {
+        returnToInsertAfterVisual = true;
+      }
+      enqueueRpc(async () => {
+        await commitImeDirect();
+      });
+      startDragSession(
+        'line',
+        clickX,
+        clickY,
+        startedInInsert,
+        { row: hit.pos.row, col: 0 },
+        undefined,
+        true,
+        {
+          anchor: { row: hit.pos.row, col: 0 },
+          head: { row: hit.pos.row, col: 0 },
+          mode: 'V',
+        }
+      );
+      return;
+    }
+
+    if (detail === 2) {
+      const hit = resolveDocPosFromPoint(editorPaneEl, clickX, clickY, nvimState.lines, false);
+      const lineText = nvimState.lines[hit.pos.row] ?? '';
+      const bounds = findWordBoundsAt(lineText, hit.pos.col);
+      const anchorWord = { row: hit.pos.row, start: bounds.start, end: bounds.end };
+      if (startedInInsert) {
+        returnToInsertAfterVisual = true;
+      }
+      enqueueRpc(async () => {
+        await commitImeDirect();
+      });
+      startDragSession(
+        'word',
+        clickX,
+        clickY,
+        startedInInsert,
+        { row: hit.pos.row, col: bounds.start },
+        anchorWord,
+        true,
+        {
+          anchor: { row: hit.pos.row, col: bounds.start },
+          head: { row: hit.pos.row, col: bounds.end },
+          mode: 'v',
+        }
+      );
+      return;
+    }
+
+    // Single left click: move cursor immediately and stay ready for drag (>= 4px)
+    const initialHit = resolveDocPosFromPoint(
+      editorPaneEl,
+      clickX,
+      clickY,
+      nvimState.lines,
+      nvimState.mode.startsWith('i')
+    );
+    const lineLen = Array.from(nvimState.lines[initialHit.pos.row] ?? '').length;
+    const initialAnchor: DocPos = {
+      row: initialHit.pos.row,
+      col: lineLen > 0 ? Math.min(initialHit.pos.col, lineLen - 1) : 0,
+    };
+
+    returnToInsertAfterVisual = false;
+    startDragSession(
+      'char',
+      clickX,
+      clickY,
+      startedInInsert,
+      initialAnchor,
+      undefined,
+      false
+    );
+    const dragAtStart = activeDrag;
+
+    enqueueRpc(async () => {
+      await commitImeDirect();
+      if (dragAtStart && dragAtStart.moved) return;
+      const allowPastEnd = nvimState.mode.startsWith('i');
+      const resolved = resolveDocPosFromPoint(
+        editorPaneEl!,
+        clickX,
+        clickY,
+        nvimState.lines,
+        allowPastEnd
+      );
+      lastClickPastLineEnd = resolved.pastLineEnd;
+      if (activeDrag === dragAtStart && dragAtStart && !dragAtStart.moved) {
+        const rLen = Array.from(nvimState.lines[resolved.pos.row] ?? '').length;
+        dragAtStart.anchorPos = {
+          row: resolved.pos.row,
+          col: rLen > 0 ? Math.min(resolved.pos.col, rLen - 1) : 0,
+        };
+      }
+      const st = await invoke<NvimState>('nvim_set_cursor', {
+        row: resolved.pos.row,
+        colChar: resolved.pos.col,
+        exitVisual: true,
+      });
+      await syncFromNvimState(st);
+    });
+  }
+
+  function handleEditorContextMenu(e: MouseEvent) {
+    if (showCommandPalette || linkDialog) return;
+    const targetEl = e.target instanceof Element ? e.target : null;
+    if (targetEl?.closest('.inline-title')) return;
+    e.preventDefault();
+    if (!editorPaneEl) return;
+    imeInputEl?.focus({ preventScroll: true });
+
+    const clickX = e.clientX;
+    const clickY = e.clientY;
+    enqueueRpc(async () => {
+      await commitImeDirect();
+      const allowPastEnd = nvimState.mode.startsWith('i');
+      const hit = resolveDocPosFromPoint(
+        editorPaneEl!,
+        clickX,
+        clickY,
+        nvimState.lines,
+        allowPastEnd
+      );
+      const lineLen = Array.from(nvimState.lines[hit.pos.row] ?? '').length;
+      const inside = isPointInSelection(hit.pos, lineLen, activeVisualSelection);
+
+      if (!inside) {
+        returnToInsertAfterVisual = false;
+        lastClickPastLineEnd = hit.pastLineEnd;
+        const st = await invoke<NvimState>('nvim_set_cursor', {
+          row: hit.pos.row,
+          colChar: hit.pos.col,
+          exitVisual: true,
+        });
+        await syncFromNvimState(st);
+      }
+
+      contextMenu = { x: clickX, y: clickY };
+    });
+  }
+
+  function handleTextareaPaste(e: ClipboardEvent) {
+    const text = e.clipboardData?.getData('text/plain');
+    e.preventDefault();
+    if (text && !activeTab?.readonly) {
+      enqueueRpc(async () => {
+        await commitImeDirect();
+        await pasteLiteralTextDirect(text);
+      });
+    }
+  }
 
   async function handleExecuteCommand(cmd: CommandDefinition) {
     showCommandPalette = false;
@@ -1318,6 +2177,10 @@
       return;
     }
 
+    if (contextMenu) {
+      contextMenu = null;
+    }
+
     // Direct check for Ctrl+Shift+P / F1 before anything else
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'P' || e.key === 'p' || e.code === 'KeyP')) {
       e.preventDefault();
@@ -1332,7 +2195,7 @@
 
     const combo = buildKeyComboFromEvent(e);
     if (combo) {
-      const target = resolveShortcut(config, combo, nvimState.mode);
+      const target = resolveShortcut(config, combo, nvimState.mode, currentPlatform);
       if (target === 'palette.open') {
         e.preventDefault();
         showCommandPalette = true;
@@ -1350,13 +2213,15 @@
     if (e.key === 'Escape') {
       e.preventDefault();
       pendingEnterAfterComposition = false;
+      returnToInsertAfterVisual = false;
+      lastClickPastLineEnd = false;
       if (isComposing && imeInputEl) {
         const pending = preeditText;
         isComposing = false;
         preeditText = '';
         imeInputEl.blur();
         imeInputEl.value = '';
-        imeInputEl.focus();
+        imeInputEl.focus({ preventScroll: true });
         if (pending && nvimState.mode.startsWith('i')) {
           sendNvimPaste(pending);
         }
@@ -1376,6 +2241,8 @@
     if (!preeditText && (e.code === 'Space' || e.key === ' ')) {
       e.preventDefault();
       isComposing = false;
+      lastClickPastLineEnd = false;
+      if (isVisualMode(nvimState.mode)) returnToInsertAfterVisual = false;
       sendNvimKeys('<Space>');
       return;
     }
@@ -1383,6 +2250,8 @@
     if (!preeditText && (e.key === 'Enter' || e.code === 'Enter')) {
       e.preventDefault();
       isComposing = false;
+      lastClickPastLineEnd = false;
+      if (isVisualMode(nvimState.mode)) returnToInsertAfterVisual = false;
       sendNvimKeys('<CR>');
       return;
     }
@@ -1390,6 +2259,8 @@
     if (!preeditText && e.key === 'Backspace') {
       e.preventDefault();
       isComposing = false;
+      lastClickPastLineEnd = false;
+      if (isVisualMode(nvimState.mode)) returnToInsertAfterVisual = false;
       sendNvimKeys('<BS>');
       return;
     }
@@ -1415,6 +2286,10 @@
     }
 
     e.preventDefault();
+    lastClickPastLineEnd = false;
+    if (isVisualMode(nvimState.mode)) {
+      returnToInsertAfterVisual = false;
+    }
 
     const specialMap: Record<string, string> = {
       Backspace: '<BS>',
@@ -1474,6 +2349,18 @@
   }
 
   onMount(async () => {
+    try {
+      const plat = await invoke<string>('app_get_platform');
+      if (plat === 'macos' || plat === 'windows' || plat === 'linux') {
+        currentPlatform = plat;
+      }
+    } catch {
+      const navPlat = (typeof navigator !== 'undefined' ? navigator.platform : '').toLowerCase();
+      if (navPlat.includes('mac')) currentPlatform = 'macos';
+      else if (navPlat.includes('win')) currentPlatform = 'windows';
+      else currentPlatform = 'linux';
+    }
+
     // Try to load user configuration from ~/.config/mdvim/config.toml
     try {
       const tomlContent = await invoke<string | null>('app_load_config');
@@ -1558,6 +2445,7 @@
 
     // Setup window blur listener for auto-save & focus listener for external file changes
     const onWindowBlur = () => {
+      stopDragSession();
       if (config.autoSaveOnBlur) {
         autoSaveAllDirtyTabs().catch((err) => console.error('Blur autosave error:', err));
       }
@@ -1568,14 +2456,18 @@
     const onWindowKeyDown = (e: KeyboardEvent) => {
       const combo = buildKeyComboFromEvent(e);
       if (!combo) return;
-      const target = resolveShortcut(config, combo, nvimState.mode);
+      const target = resolveShortcut(config, combo, nvimState.mode, currentPlatform);
       if (target === 'app.quit') {
         e.preventDefault();
         e.stopPropagation();
         quitAllTabs(false, true, false);
         return;
       }
-      if (!showCommandPalette && !linkDialog && document.activeElement !== imeInputEl) {
+      const evTarget = e.target;
+      const inOtherInput =
+        (evTarget instanceof HTMLInputElement || evTarget instanceof HTMLTextAreaElement) &&
+        evTarget !== imeInputEl;
+      if (!showCommandPalette && !linkDialog && !inOtherInput && document.activeElement !== imeInputEl) {
         if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'P' || e.key === 'p' || e.code === 'KeyP')) {
           e.preventDefault();
           e.stopPropagation();
@@ -1638,6 +2530,7 @@
     appInitialized = true;
 
     return () => {
+      stopDragSession();
       unlisten();
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('focus', onWindowFocus);
@@ -1806,8 +2699,10 @@
       bind:this={editorPaneEl}
       class="editor-pane {activeTab.viewMode}"
       style="--editor-font-size: {currentFontSize}px;"
-      onmousedown={() => setTimeout(() => imeInputEl?.focus(), 0)}
+      onmousedown={handleEditorMouseDown}
+      oncontextmenu={handleEditorContextMenu}
       onscroll={() => {
+        if (contextMenu) contextMenu = null;
         if (activeTab && editorPaneEl) {
           activeTab.scrollTop = editorPaneEl.scrollTop;
         }
@@ -1824,6 +2719,7 @@
         oncompositionupdate={handleCompositionUpdate}
         oncompositionend={handleCompositionEnd}
         onkeydown={handleKeyDown}
+        onpaste={handleTextareaPaste}
       ></textarea>
 
       {#if inlineTitle}
@@ -1838,8 +2734,9 @@
           {@const segments = buildLineSegments(lineText, rowIdx)}
           <div
             class={computeLineClass(rowIdx, modelLine?.prefix, activeTab.viewMode, nvimState.cursor_row, listMeta)}
+            data-row={rowIdx}
             style={listMeta ? `--list-depth: ${listMeta.depth};` : undefined}
-          >{#if isHr}<span class="hr-bar {rowIdx === nvimState.cursor_row ? 'hr-active' : ''}"></span>{:else if listMeta}{#each range(listMeta.depth) as guideIdx}<span class="indent-guide" style="--guide-level: {guideIdx};" aria-hidden="true"></span>{/each}{#if listMeta.kind === 'task'}<span class="list-marker task-marker"><input type="checkbox" class="task-checkbox" tabindex="-1" checked={Boolean(listMeta.checked)} onchange={() => toggleCheckboxOnLine(rowIdx)} /></span>{:else if listMeta.kind === 'ol'}<span class="list-marker ol-marker" aria-hidden="true">{listMeta.marker}</span>{:else}<span class="list-marker ul-marker" aria-hidden="true">•</span>{/if}<span class="line-content">{#each segments as seg}{#if seg.cls}<span class={seg.cls} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={(e) => handleSegmentClick(e, seg.href)}>{seg.text}</span>{:else}{seg.text}{/if}{/each}</span>{:else}{#each segments as seg}{#if seg.cls}<span class={seg.cls} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={(e) => handleSegmentClick(e, seg.href)}>{seg.text}</span>{:else}{seg.text}{/if}{/each}{/if}</div>
+          >{#if isHr}<span class="hr-bar {rowIdx === nvimState.cursor_row ? 'hr-active' : ''}"></span>{:else if listMeta}{#each range(listMeta.depth) as guideIdx}<span class="indent-guide" style="--guide-level: {guideIdx};" aria-hidden="true"></span>{/each}{#if listMeta.kind === 'task'}<span class="list-marker task-marker"><input type="checkbox" class="task-checkbox" tabindex="-1" checked={Boolean(listMeta.checked)} onchange={() => toggleCheckboxOnLine(rowIdx)} /></span>{:else if listMeta.kind === 'ol'}<span class="list-marker ol-marker" aria-hidden="true">{listMeta.marker}</span>{:else}<span class="list-marker ul-marker" aria-hidden="true">•</span>{/if}<span class="line-content">{#each segments as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}</span>{:else}{#each segments as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}{/if}</div>
         {/each}
       </div>
     </main>
@@ -1861,7 +2758,7 @@
       <span
         class="mode-badge {nvimState.mode.startsWith('i')
           ? 'mode-i'
-          : nvimState.mode.startsWith('v') || nvimState.mode.startsWith('V')
+          : nvimState.mode.startsWith('v') || nvimState.mode.startsWith('V') || nvimState.mode.startsWith('\x16')
             ? 'mode-v'
             : nvimState.mode === 'c'
               ? 'mode-c'
@@ -1869,7 +2766,7 @@
       >
         {nvimState.mode.startsWith('i')
           ? msg.insertMode
-          : nvimState.mode.startsWith('v') || nvimState.mode.startsWith('V')
+          : nvimState.mode.startsWith('v') || nvimState.mode.startsWith('V') || nvimState.mode.startsWith('\x16')
             ? msg.visualMode
             : nvimState.mode === 'c'
               ? msg.commandMode
@@ -1923,6 +2820,19 @@
         </div>
       </form>
     </div>
+  {/if}
+
+  {#if contextMenu}
+    <ContextMenu
+      x={contextMenu.x}
+      y={contextMenu.y}
+      items={contextMenuItems}
+      onSelect={handleContextMenuAction}
+      onClose={() => {
+        contextMenu = null;
+        imeInputEl?.focus({ preventScroll: true });
+      }}
+    />
   {/if}
 
   {#if showCommandPalette}
@@ -2062,6 +2972,10 @@
     letter-spacing: -0.01em;
     word-break: break-word;
     user-select: text;
+  }
+  .lines-container {
+    user-select: none;
+    -webkit-user-select: none;
   }
   .line {
     min-height: 1.65em;
@@ -2242,6 +3156,10 @@
     padding: 1px 4px;
     border-radius: 4px;
     font-size: 0.92em;
+  }
+  .visual-sel {
+    background: var(--selection-bg);
+    border-radius: 2px;
   }
   .cursor-block {
     background: var(--cursor-block-bg);

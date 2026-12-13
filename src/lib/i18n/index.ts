@@ -20,6 +20,11 @@ export interface Messages {
   fontSizeMin: (size: number) => string;
   fontSizeMax: (size: number) => string;
   fontSizeResetTooltip: (defaultSize: number) => string;
+  ctxCut: string;
+  ctxCopy: string;
+  ctxPaste: string;
+  ctxDelete: string;
+  ctxSelectAll: string;
 }
 
 export const dictionaries: Record<Locale, Messages> = {
@@ -44,6 +49,11 @@ export const dictionaries: Record<Locale, Messages> = {
     fontSizeMax: (size) => `폰트 크기: ${size}px (최대)`,
     fontSizeResetTooltip: (defaultSize) =>
       `클릭하여 기본 폰트 크기(${defaultSize}px)로 초기화 (Ctrl+0)`,
+    ctxCut: '잘라내기',
+    ctxCopy: '복사',
+    ctxPaste: '붙여넣기',
+    ctxDelete: '삭제',
+    ctxSelectAll: '모두 선택',
   },
   en: {
     renderedView: 'Rendered View',
@@ -66,6 +76,11 @@ export const dictionaries: Record<Locale, Messages> = {
     fontSizeMax: (size) => `Font size: ${size}px (max)`,
     fontSizeResetTooltip: (defaultSize) =>
       `Click to reset font size to default (${defaultSize}px) (Ctrl+0)`,
+    ctxCut: 'Cut',
+    ctxCopy: 'Copy',
+    ctxPaste: 'Paste',
+    ctxDelete: 'Delete',
+    ctxSelectAll: 'Select All',
   },
 };
 
