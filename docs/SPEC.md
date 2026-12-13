@@ -134,7 +134,7 @@ flowchart LR
 ### 5.3 커맨드 기반 단축키 라우팅 규칙
 - 모든 액션은 고유 커맨드 ID로 정의되며, 어떤 단축키를 어느 모드(`normal`, `insert`, `visual`, `always`)에서 어떤 커맨드(또는 Neovim 자체 키)로 실행할지 **설정 파일(`config.toml`)에서 사용자가 자유롭게 커스터마이징 가능**해야 합니다.
 - **기본값**:
-  - **`always` (전역)**: `Ctrl+Shift+P` (커맨드 팔레트 열기), `Ctrl+E` (뷰 모드 토글), `Ctrl+S` (파일 저장), `Ctrl+M` (현재 줄 원본 보기, `edit.revealLine`), `Ctrl+Q` / `Cmd+Q` / `Alt+F4` (앱 종료, `app.quit`). `Ctrl+K`는 Vim의 디그래프 입력과 충돌하므로 사용하지 않습니다.
+  - **`always` (전역)**: `Ctrl+Shift+P` (커맨드 팔레트 열기), `Ctrl+E` (뷰 모드 토글), `Ctrl+=` / `Ctrl++` / `Ctrl+NumpadAdd` (폰트 크기 확대 `+1px`, `view.fontSizeIncrease`), `Ctrl+-` / `Ctrl+NumpadSubtract` (폰트 크기 축소 `-1px`, `view.fontSizeDecrease`), `Ctrl+0` / `Ctrl+Numpad0` (폰트 크기 초기화, `view.fontSizeReset`), `Ctrl+S` (파일 저장), `Ctrl+M` (현재 줄 원본 보기, `edit.revealLine`), `Ctrl+Q` / `Cmd+Q` / `Alt+F4` (앱 종료, `app.quit`). `Ctrl+K`는 Vim의 디그래프 입력과 충돌하므로 사용하지 않습니다.
   - **`normal` 모드**: `Ctrl+B`(페이지 위), `Ctrl+F`(페이지 아래), `Ctrl+R`(Redo), `Ctrl+V`(Visual Block) 등 표준 Vim 키를 Neovim에 우선 전달합니다.
   - **`insert` 모드**: `Ctrl+B`(`format.toggleBold`), `Ctrl+I`(`format.toggleItalic`) 등을 서식 커맨드로 동작시킵니다.
 
@@ -147,11 +147,14 @@ flowchart LR
 - **중앙 패인**: 단일 패인 에디터 영역 (분할 화면 없음) + 오버레이 모달 형태의 **커맨드 팔레트(Command Palette)**.
   - **인라인 문서 제목 (Inline Title)**: 렌더링 뷰 최상단에 파일 이름(`.md`/`.markdown` 확장자 제외)을 읽기 전용 헤드라인으로 표시합니다(`config.toml`의 `showInlineTitle = true` 기본값, 커맨드 `view.toggleInlineTitle`로 토글 가능, `[stdin]` 제외).
 - **하단 바**:
-  - **상태바(Statusline)**: 현재 Vim 모드(`NORMAL`, `INSERT`, `VISUAL`, 키 입력 대기 등), 커서 위치(행/열), 파일명 및 저장 상태, 뷰 모드 표시.
+  - **상태바(Statusline)**: 현재 Vim 모드(`NORMAL`, `INSERT`, `VISUAL`, 키 입력 대기 등), 커서 위치(행/열), 파일명 및 저장 상태, 뷰 모드 표시. 기본 폰트 크기와 다를 때는 우측에 현재 폰트 크기 배지(`14px` 등)를 조건부로 표시하며 클릭 시 기본값으로 초기화합니다.
   - **Vim 명령줄**: `:`(Ex 명령) 및 `/`, `?`(검색) 입력 시 하단 바에 표시.
-- **테마**: 기본(Default) 테마는 **Light(라이트) 테마**로 제공하며, MVP에서는 완성도 높은 라이트 기본 테마를 적용하고 추후 다크/라이트 전환 및 커스텀 CSS/폰트 설정으로 확장합니다.
+- **폰트 크기 및 테마**:
+  - 기본(Default) 테마는 **Light(라이트) 테마**로 제공합니다.
+  - 에디터 본문 폰트 크기는 `config.toml`의 `[general] fontSize`로 설정할 수 있으며 기본값은 **`12px`**(허용 범위 `8`~`36px`)입니다. 렌더링 뷰 본문·인라인 제목·H1~H4·목록 마커/체크박스와 코드 뷰 본문이 `--editor-font-size` 기준으로 비례 스케일링되며, 상단 바·상태바·다이얼로그 등 앱 크롬 UI는 고정 크기를 유지합니다.
+  - 단축키(`Ctrl/Cmd+=`, `Ctrl/Cmd++`, `Ctrl/Cmd+-`, `Ctrl/Cmd+0`, Numpad 포함) 및 에디터 영역 `Ctrl/Cmd + 마우스 휠`로 세션 중 1px씩 동적 조절·초기화할 수 있으며, 변경/초기화 시 레이아웃 밀림 없는 플로팅 토스트(약 1.2초)로 피드백을 제공합니다.
 - **커서 이동에 따른 뷰포트 자동 스크롤 (Cursor Follow Viewport Scroll)**:
-  - **트리거 조건**: `cursor_row` 또는 `cursor_col_char` 변경 시(키보드 모션 `j`/`k`/`gg`/`G`/`Ctrl+D`/`Ctrl+U` 등, 텍스트 입력/줄바꿈/삭제/붙여넣기, 외부 IPC 제어 포함), 그리고 뷰 모드 전환(`rendered` ⟷ `code`) 및 현재 줄 원본 보기(`Ctrl+M`)로 줄 높이가 변경될 때 동작합니다.
+  - **트리거 조건**: `cursor_row` 또는 `cursor_col_char` 변경 시(키보드 모션 `j`/`k`/`gg`/`G`/`Ctrl+D`/`Ctrl+U` 등, 텍스트 입력/줄바꿈/삭제/붙여넣기, 외부 IPC 제어 포함), 그리고 뷰 모드 전환(`rendered` ⟷ `code`), 폰트 크기 변경, 현재 줄 원본 보기(`Ctrl+M`)로 줄 높이가 변경될 때 동작합니다.
   - **최소 거리 스크롤 원칙 (일반 에디터 / Vim 표준)**:
     - 커서가 현재 `.editor-pane` 가시 영역(상·하단 여유 마진 안쪽) 내에 있으면 스크롤 위치를 변경하지 않습니다.
     - 커서가 가시 영역의 하단 경계 아래로 내려가면 커서 하단이 가시 영역 바닥(여유 마진 위)에 오도록 최소한의 거리만 아래로 스크롤합니다.
@@ -185,7 +188,7 @@ flowchart LR
 ## 7. 확장성: 커맨드 아키텍처, 커맨드 팔레트 & 외부 AI 개발 툴 제어
 
 ### 7.1 단일 커맨드 레지스트리 (Unified Command Registry)
-- 앱의 모든 액션은 고유 ID(예: `view.toggleMode`, `view.setMode`, `format.toggleBold`, `format.toggleItalic`, `format.toggleCode`, `format.toggleCheckbox`, `tab.new`, `tab.switch`, `tab.close`, `app.quit`, `file.open`, `file.save`, `editor.getDocument`, `editor.setDocument`, `editor.insertMarkdown`, `nvim.sendKeys`, `nvim.execCommand` 등)와 JSON 인자/반환 스키마를 가진 **Command**로 정의됩니다.
+- 앱의 모든 액션은 고유 ID(예: `view.toggleMode`, `view.setMode`, `view.fontSizeIncrease`, `view.fontSizeDecrease`, `view.fontSizeReset`, `format.toggleBold`, `format.toggleItalic`, `format.toggleCode`, `format.toggleCheckbox`, `tab.new`, `tab.switch`, `tab.close`, `app.quit`, `file.open`, `file.save`, `editor.getDocument`, `editor.setDocument`, `editor.insertMarkdown`, `nvim.sendKeys`, `nvim.execCommand` 등)와 JSON 인자/반환 스키마를 가진 **Command**로 정의됩니다.
 - UI 버튼, 단축키, 커맨드 팔레트, Neovim Ex 명령(`:Commands` 등), 외부 AI 개발 툴은 모두 동일한 Command Registry를 통해 액션을 수행합니다.
 
 ### 7.2 커맨드 팔레트 (Command Palette) 및 단축키 매핑

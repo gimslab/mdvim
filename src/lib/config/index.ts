@@ -1,4 +1,19 @@
 import type { Locale } from '../i18n';
+import {
+  DEFAULT_FONT_SIZE,
+  MIN_FONT_SIZE,
+  MAX_FONT_SIZE,
+  FONT_SIZE_STEP,
+  normalizeFontSize,
+} from '../font';
+
+export {
+  DEFAULT_FONT_SIZE,
+  MIN_FONT_SIZE,
+  MAX_FONT_SIZE,
+  FONT_SIZE_STEP,
+  normalizeFontSize,
+};
 
 export type ShortcutTarget = string; // Command ID, e.g. "view.toggleMode", "format.toggleBold", "palette.open", or "nvim"
 
@@ -11,6 +26,7 @@ export interface ShortcutRule {
 export interface MdvimConfig {
   locale: Locale;
   theme: 'light' | 'dark';
+  fontSize: number;
   autoSaveIntervalMs: number;
   autoSaveDebounceMs: number;
   autoSaveOnBlur: boolean;
@@ -23,6 +39,7 @@ export interface MdvimConfig {
 export const defaultConfig: MdvimConfig = {
   locale: 'ko',
   theme: 'light',
+  fontSize: DEFAULT_FONT_SIZE,
   autoSaveIntervalMs: 30000,
   autoSaveDebounceMs: 1500,
   autoSaveOnBlur: true,
@@ -33,6 +50,10 @@ export const defaultConfig: MdvimConfig = {
     { key: 'Ctrl+Shift+P', when: 'always', command: 'palette.open' },
     { key: 'F1', when: 'always', command: 'palette.open' },
     { key: 'Ctrl+E', when: 'always', command: 'view.toggleMode' },
+    { key: 'Ctrl+=', when: 'always', command: 'view.fontSizeIncrease' },
+    { key: 'Ctrl++', when: 'always', command: 'view.fontSizeIncrease' },
+    { key: 'Ctrl+-', when: 'always', command: 'view.fontSizeDecrease' },
+    { key: 'Ctrl+0', when: 'always', command: 'view.fontSizeReset' },
     { key: 'Ctrl+B', when: 'insert', command: 'format.toggleBold' },
     { key: 'Ctrl+I', when: 'insert', command: 'format.toggleItalic' },
     { key: 'Ctrl+D', when: 'insert', command: 'format.toggleStrikethrough' },
@@ -50,17 +71,130 @@ export const defaultConfig: MdvimConfig = {
   ],
 };
 
-function normalizeKey(key: string): string {
-  return key
-    .split('+')
-    .map((p) => p.trim().toLowerCase())
-    .map((p) => {
-      if (p === 'cmd' || p === 'command' || p === 'meta' || p === 'super') return 'ctrl';
-      if (p === 'opt' || p === 'option') return 'alt';
-      return p;
-    })
-    .sort()
-    .join('+');
+function splitShortcutParts(key: string): string[] {
+  const trimmed = key.trim();
+  if (!trimmed) return [];
+  if (trimmed === '+') return ['+'];
+
+  let parts: string[];
+  if (/\+\s*\+$/.test(trimmed)) {
+    const prefix = trimmed.replace(/\+\s*\+$/, '');
+    parts = prefix
+      .split('+')
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0);
+    parts.push('+');
+  } else {
+    parts = trimmed
+      .split('+')
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0);
+  }
+  return parts;
+}
+
+export function normalizeKey(key: string): string {
+  const mapped = splitShortcutParts(key).map((rawPart) => {
+    const p = rawPart.toLowerCase();
+    if (p === 'cmd' || p === 'command' || p === 'meta' || p === 'super') return 'ctrl';
+    if (p === 'opt' || p === 'option') return 'alt';
+    if (p === 'equal' || p === 'equals') return '=';
+    if (p === 'plus' || p === 'add' || p === 'numpadadd') return '+';
+    if (p === 'minus' || p === 'subtract' || p === 'numpadsubtract') return '-';
+    const digitMatch = /^(?:digit|numpad)([0-9])$/.exec(p);
+    if (digitMatch) return digitMatch[1];
+    return p;
+  });
+
+  // Fold Shift+= into + so "Ctrl+Shift+=" matches "Ctrl++"
+  const hasShift = mapped.includes('shift');
+  const hasEqual = mapped.includes('=');
+  const folded =
+    hasShift && hasEqual
+      ? mapped.filter((p) => p !== 'shift').map((p) => (p === '=' ? '+' : p))
+      : mapped;
+
+  return Array.from(new Set(folded)).sort().join('\u0000');
+}
+
+export interface KeyEventLike {
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  key: string;
+  code: string;
+}
+
+export function buildKeyComboFromEvent(e: KeyEventLike): string {
+  const hasCtrl = Boolean(e.ctrlKey || e.metaKey);
+  const hasAlt = Boolean(e.altKey);
+  let hasShift = Boolean(e.shiftKey);
+
+  let keyToken = '';
+  const key = e.key || '';
+  const code = e.code || '';
+
+  if (/^F([1-9]|1[0-2])$/.test(key)) {
+    keyToken = key;
+  } else if (/^F([1-9]|1[0-2])$/.test(code)) {
+    keyToken = code;
+  } else if (code === 'NumpadAdd') {
+    keyToken = '+';
+  } else if (code === 'Equal') {
+    if (hasShift) {
+      keyToken = '+';
+      hasShift = false;
+    } else {
+      keyToken = '=';
+    }
+  } else if (code === 'Minus' || code === 'NumpadSubtract') {
+    keyToken = '-';
+  } else if (/^Digit([0-9])$/.test(code)) {
+    keyToken = code.slice(5);
+  } else if (/^Numpad([0-9])$/.test(code)) {
+    keyToken = code.slice(6);
+  } else if (code.startsWith('Key') && code.length > 3) {
+    keyToken = code.slice(3).toUpperCase();
+  } else if (key === '+') {
+    keyToken = '+';
+    hasShift = false;
+  } else if (key === '=' || key === '-') {
+    keyToken = key;
+  } else if (key.length === 1 && /[0-9]/.test(key)) {
+    keyToken = key;
+  } else if (key.length === 1 && /[a-zA-Z]/.test(key)) {
+    keyToken = key.toUpperCase();
+  } else if (key === 'Tab') {
+    keyToken = 'Tab';
+  }
+
+  if (!keyToken) {
+    return '';
+  }
+
+  const parts: string[] = [];
+  if (hasCtrl) parts.push('Ctrl');
+  if (hasAlt) parts.push('Alt');
+  if (hasShift) parts.push('Shift');
+  parts.push(keyToken);
+
+  if (parts.length > 1 || /^F([1-9]|1[0-2])$/.test(keyToken) || keyToken === 'Tab') {
+    return parts.join('+');
+  }
+  return '';
+}
+
+function parseTomlValue(rawVal: string): string {
+  const trimmed = rawVal.trim();
+  if (trimmed.startsWith('"')) {
+    const m = /^"([^"]*)"(?:\s*(?:#.*)?)?$/.exec(trimmed);
+    if (m) return m[1];
+  } else if (trimmed.startsWith("'")) {
+    const m = /^'([^']*)'(?:\s*(?:#.*)?)?$/.exec(trimmed);
+    if (m) return m[1];
+  }
+  return trimmed.replace(/\s*#.*$/, '').trim();
 }
 
 export function parseTomlConfig(tomlStr: string): Partial<MdvimConfig> {
@@ -71,37 +205,29 @@ export function parseTomlConfig(tomlStr: string): Partial<MdvimConfig> {
   const lines = tomlStr.split('\n');
   let currentSection = '';
 
-  for (let rawLine of lines) {
+  for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
 
-    const sectionMatch = /^\[(.*?)\]$/.exec(line);
+    const sectionMatch = /^\[([^\]]+)\](?:\s*#.*)?$/.exec(line);
     if (sectionMatch) {
       currentSection = sectionMatch[1].trim();
       continue;
     }
 
-    const kvMatch = /^(.*?)=(.*)$/.exec(line);
+    const kvMatch = /^(?:"([^"]+)"|'([^']+)'|([^=\s]+))\s*=\s*(.*)$/.exec(line);
     if (!kvMatch) continue;
 
-    let key = kvMatch[1].trim();
-    if (key.startsWith('"') && key.endsWith('"')) {
-      key = key.slice(1, -1);
-    } else if (key.startsWith("'") && key.endsWith("'")) {
-      key = key.slice(1, -1);
-    }
-    let val = kvMatch[2].trim();
-    if (val.startsWith('"') && val.endsWith('"')) {
-      val = val.slice(1, -1);
-    } else if (val.startsWith("'") && val.endsWith("'")) {
-      val = val.slice(1, -1);
-    }
+    const key = (kvMatch[1] ?? kvMatch[2] ?? kvMatch[3] ?? '').trim();
+    const val = parseTomlValue(kvMatch[4] ?? '');
 
     if (!currentSection || currentSection === 'general') {
       if (key === 'locale' && (val === 'ko' || val === 'en')) {
         result.locale = val;
       } else if (key === 'theme' && (val === 'light' || val === 'dark')) {
         result.theme = val;
+      } else if (key === 'fontSize') {
+        result.fontSize = normalizeFontSize(val, DEFAULT_FONT_SIZE);
       } else if (key === 'autoSaveIntervalMs') {
         result.autoSaveIntervalMs = Number(val);
       } else if (key === 'autoSaveDebounceMs') {
@@ -135,6 +261,7 @@ export function serializeTomlConfig(cfg: MdvimConfig): string {
     '[general]',
     `locale = "${cfg.locale}"`,
     `theme = "${cfg.theme}"`,
+    `fontSize = ${normalizeFontSize(cfg.fontSize)}`,
     `autoSaveIntervalMs = ${cfg.autoSaveIntervalMs}`,
     `autoSaveDebounceMs = ${cfg.autoSaveDebounceMs}`,
     `autoSaveOnBlur = ${cfg.autoSaveOnBlur}`,

@@ -4,6 +4,9 @@ export function createDefaultRegistry(actions: {
   toggleViewMode: () => void | Promise<void>;
   switchViewMode: (mode: 'rendered' | 'code') => void | Promise<void>;
   toggleInlineTitle?: () => void;
+  increaseFontSize?: () => unknown;
+  decreaseFontSize?: () => unknown;
+  resetFontSize?: () => unknown;
   toggleBold: () => void;
   toggleItalic: () => void;
   toggleStrikethrough?: () => void;
@@ -53,6 +56,30 @@ export function createDefaultRegistry(actions: {
       titleEn: 'View: Toggle Inline Document Title',
       category: 'View',
       action: () => actions.toggleInlineTitle?.(),
+    },
+    {
+      id: 'view.fontSizeIncrease',
+      titleKo: '뷰: 폰트 크기 확대 (+1px)',
+      titleEn: 'View: Increase Font Size (+1px)',
+      category: 'View',
+      defaultShortcut: 'Ctrl+=',
+      action: () => actions.increaseFontSize?.(),
+    },
+    {
+      id: 'view.fontSizeDecrease',
+      titleKo: '뷰: 폰트 크기 축소 (-1px)',
+      titleEn: 'View: Decrease Font Size (-1px)',
+      category: 'View',
+      defaultShortcut: 'Ctrl+-',
+      action: () => actions.decreaseFontSize?.(),
+    },
+    {
+      id: 'view.fontSizeReset',
+      titleKo: '뷰: 폰트 크기 기본값으로 초기화',
+      titleEn: 'View: Reset Font Size to Default',
+      category: 'View',
+      defaultShortcut: 'Ctrl+0',
+      action: () => actions.resetFontSize?.(),
     },
     {
       id: 'editor.toggleInspector',

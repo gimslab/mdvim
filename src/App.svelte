@@ -8,8 +8,14 @@
     resolveShortcut,
     parseTomlConfig,
     mergeShortcutRules,
+    buildKeyComboFromEvent,
+    normalizeFontSize,
     type MdvimConfig,
   } from './lib/config';
+  import {
+    stepFontSize,
+    createWheelZoomAccumulator,
+  } from './lib/font';
   import { t } from './lib/i18n';
   import {
     parseLine,
@@ -109,6 +115,11 @@
   let statusNotice = $state<string | null>(null);
   let statusNoticeTimer: ReturnType<typeof setTimeout> | null = null;
   let linkDialog = $state<{ row: number; start: number; end: number; text: string; url: string } | null>(null);
+  let currentFontSize = $state(defaultConfig.fontSize);
+  let isCustomFontSize = $derived(currentFontSize !== config.fontSize);
+  let fontSizeToast = $state<string | null>(null);
+  let fontSizeToastTimer: ReturnType<typeof setTimeout> | null = null;
+  const wheelZoomAccumulator = createWheelZoomAccumulator();
 
   function showNotice(text: string, durationMs = 4000) {
     statusNotice = text;
@@ -117,6 +128,34 @@
       statusNotice = null;
       statusNoticeTimer = null;
     }, durationMs);
+  }
+
+  function showFontSizeToast(text: string, durationMs = 1200) {
+    fontSizeToast = text;
+    if (fontSizeToastTimer) clearTimeout(fontSizeToastTimer);
+    fontSizeToastTimer = setTimeout(() => {
+      fontSizeToast = null;
+      fontSizeToastTimer = null;
+    }, durationMs);
+  }
+
+  function adjustFontSize(deltaSteps: number) {
+    const res = stepFontSize(currentFontSize, deltaSteps);
+    currentFontSize = res.size;
+    if (res.bound === 'max') {
+      showFontSizeToast(msg.fontSizeMax(res.size));
+    } else if (res.bound === 'min') {
+      showFontSizeToast(msg.fontSizeMin(res.size));
+    } else {
+      showFontSizeToast(msg.fontSizeChanged(res.size));
+    }
+    return { fontSize: currentFontSize, defaultFontSize: config.fontSize };
+  }
+
+  function resetFontSize() {
+    currentFontSize = normalizeFontSize(config.fontSize);
+    showFontSizeToast(msg.fontSizeReset(currentFontSize));
+    return { fontSize: currentFontSize, defaultFontSize: config.fontSize };
   }
 
   let tabs = $state<TabDoc[]>([
@@ -1179,6 +1218,9 @@
     toggleViewMode: () => switchViewMode(activeTab.viewMode === 'rendered' ? 'code' : 'rendered'),
     switchViewMode: (m) => switchViewMode(m),
     toggleInlineTitle: () => { config.showInlineTitle = !config.showInlineTitle; },
+    increaseFontSize: () => adjustFontSize(1),
+    decreaseFontSize: () => adjustFontSize(-1),
+    resetFontSize: () => resetFontSize(),
     toggleBold: () => toggleBoldUnderCursor(),
     toggleItalic: () => toggleItalicUnderCursor(),
     toggleStrikethrough: () => toggleStrikethroughUnderCursor(),
@@ -1271,30 +1313,6 @@
     }
   }
 
-  function buildKeyCombo(e: KeyboardEvent): string {
-    const parts: string[] = [];
-    if (e.ctrlKey || e.metaKey) parts.push('Ctrl');
-    if (e.altKey) parts.push('Alt');
-    if (e.shiftKey) parts.push('Shift');
-
-    if (e.key === 'F1' || e.key === 'F2' || e.key === 'F3' || e.key === 'F4' || e.key === 'F5' || e.key === 'F6' || e.key === 'F7' || e.key === 'F8' || e.key === 'F9' || e.key === 'F10' || e.key === 'F11' || e.key === 'F12') {
-      parts.push(e.key);
-    } else if (/^F([1-9]|1[0-2])$/.test(e.code)) {
-      parts.push(e.code);
-    } else if (e.code.startsWith('Key')) {
-      parts.push(e.code.slice(3).toUpperCase());
-    } else if (e.key.length === 1 && /[a-zA-Z]/.test(e.key)) {
-      parts.push(e.key.toUpperCase());
-    } else if (e.key === 'Tab') {
-      parts.push('Tab');
-    }
-    // Only return combo if at least one modifier is active or it is a function key
-    if (parts.length > 1 || (parts.length === 1 && (parts[0].startsWith('F') || parts[0] === 'Tab'))) {
-      return parts.join('+');
-    }
-    return '';
-  }
-
   function handleKeyDown(e: KeyboardEvent) {
     if (showCommandPalette || linkDialog) {
       return;
@@ -1312,7 +1330,7 @@
       return;
     }
 
-    const combo = buildKeyCombo(e);
+    const combo = buildKeyComboFromEvent(e);
     if (combo) {
       const target = resolveShortcut(config, combo, nvimState.mode);
       if (target === 'palette.open') {
@@ -1461,15 +1479,18 @@
       const tomlContent = await invoke<string | null>('app_load_config');
       if (tomlContent) {
         const parsed = parseTomlConfig(tomlContent);
-        config = {
+        const mergedConfig: MdvimConfig = {
           ...defaultConfig,
           ...parsed,
           shortcuts: mergeShortcutRules(defaultConfig.shortcuts, parsed.shortcuts),
         };
+        mergedConfig.fontSize = normalizeFontSize(mergedConfig.fontSize, defaultConfig.fontSize);
+        config = mergedConfig;
       }
     } catch (err) {
       console.warn('Failed to load user config.toml, using defaults:', err);
     }
+    currentFontSize = normalizeFontSize(config.fontSize, defaultConfig.fontSize);
 
     // Check if files or stdin buffers were passed via CLI arguments (e.g. `mdvim file.md`, `mdvim +42 file.md`, `cat a.md | mdvim -`)
     let loadedCliEntries = false;
@@ -1545,7 +1566,7 @@
       checkExternalFileChanges().catch((err) => console.error('Focus file watch error:', err));
     };
     const onWindowKeyDown = (e: KeyboardEvent) => {
-      const combo = buildKeyCombo(e);
+      const combo = buildKeyComboFromEvent(e);
       if (!combo) return;
       const target = resolveShortcut(config, combo, nvimState.mode);
       if (target === 'app.quit') {
@@ -1582,9 +1603,24 @@
         }
       }
     };
+    const onWindowWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      if (showCommandPalette || linkDialog) return;
+      if (!editorPaneEl || !(e.target instanceof Node) || !editorPaneEl.contains(e.target)) {
+        return;
+      }
+      const step = wheelZoomAccumulator.consume(e.deltaY, e.deltaMode, e.timeStamp);
+      if (step > 0) {
+        adjustFontSize(1);
+      } else if (step < 0) {
+        adjustFontSize(-1);
+      }
+    };
     window.addEventListener('blur', onWindowBlur);
     window.addEventListener('focus', onWindowFocus);
     window.addEventListener('keydown', onWindowKeyDown, true);
+    window.addEventListener('wheel', onWindowWheel, { passive: false });
 
     // Setup periodic interval autosave (e.g. every 30s)
     let intervalTimer: ReturnType<typeof setInterval> | undefined;
@@ -1606,8 +1642,13 @@
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('focus', onWindowFocus);
       window.removeEventListener('keydown', onWindowKeyDown, true);
+      window.removeEventListener('wheel', onWindowWheel);
       if (intervalTimer) clearInterval(intervalTimer);
       clearInterval(watcherTimer);
+      if (fontSizeToastTimer) {
+        clearTimeout(fontSizeToastTimer);
+        fontSizeToastTimer = null;
+      }
       for (const t of autoSaveTimers.values()) {
         clearTimeout(t);
       }
@@ -1623,6 +1664,7 @@
     void nvimState.lines.length;
     void activeTab.viewMode;
     void config.showInlineTitle;
+    void currentFontSize;
     void isComposing;
     void preeditText;
     scrollCursorIntoView();
@@ -1662,6 +1704,8 @@
       },
       mode: nvimState.mode,
       blocking: nvimState.blocking,
+      fontSize: currentFontSize,
+      defaultFontSize: config.fontSize,
     };
     invoke('ctl_report_state', { stateJson: st }).catch(() => {});
   });
@@ -1761,6 +1805,7 @@
     <main
       bind:this={editorPaneEl}
       class="editor-pane {activeTab.viewMode}"
+      style="--editor-font-size: {currentFontSize}px;"
       onmousedown={() => setTimeout(() => imeInputEl?.focus(), 0)}
       onscroll={() => {
         if (activeTab && editorPaneEl) {
@@ -1805,6 +1850,10 @@
         <pre class="raw-md">{rawMarkdownPreview}</pre>
       </aside>
     {/if}
+
+    {#if fontSizeToast}
+      <div class="font-size-toast" role="status" aria-live="polite">{fontSizeToast}</div>
+    {/if}
   </div>
 
   <footer class="statusline">
@@ -1842,6 +1891,20 @@
     </div>
 
     <div class="status-right">
+      {#if isCustomFontSize}
+        <button
+          type="button"
+          class="font-size-badge"
+          title={msg.fontSizeResetTooltip(config.fontSize)}
+          onclick={() => {
+            resetFontSize();
+            imeInputEl?.focus();
+          }}
+        >
+          {currentFontSize}px
+        </button>
+        <span>•</span>
+      {/if}
       <span>{activeTab.title}{activeTab.readonly ? ' [RO]' : ''}</span>
       <span>•</span>
       <span>{activeTab.viewMode === 'rendered' ? msg.renderedView : msg.codeView}</span>
@@ -1933,6 +1996,7 @@
     color: #0f172a;
   }
   .workspace {
+    position: relative;
     flex: 1;
     display: grid;
     grid-template-columns: 1fr;
@@ -1988,10 +2052,10 @@
     z-index: -1;
   }
   .inline-title {
-    margin: 0 0 16px 0;
+    margin: 0 0 0.6em 0;
     padding: 0 6px;
     font-family: 'Pretendard', 'Noto Sans KR', system-ui, -apple-system, sans-serif;
-    font-size: 28px;
+    font-size: calc(var(--editor-font-size, 12px) * 28 / 15);
     font-weight: 700;
     line-height: 1.3;
     color: var(--text-primary);
@@ -2008,14 +2072,14 @@
     padding: 1px 6px;
     border-radius: 4px;
     font-family: 'JetBrains Mono', 'D2Coding', monospace;
-    font-size: 15px;
+    font-size: var(--editor-font-size, 12px);
     letter-spacing: normal;
   }
   .line.active-line {
     background: #f4f4f5;
   }
   .rendered .line.h1 {
-    font-size: 24px;
+    font-size: calc(var(--editor-font-size, 12px) * 24 / 15);
     font-weight: 700;
     color: #1d4ed8;
     border-bottom: 1px solid var(--border-color);
@@ -2023,12 +2087,12 @@
     margin-bottom: 6px;
   }
   .rendered .line.h2 {
-    font-size: 20px;
+    font-size: calc(var(--editor-font-size, 12px) * 20 / 15);
     font-weight: 700;
     color: #1e40af;
   }
   .rendered .line.h3 {
-    font-size: 17px;
+    font-size: calc(var(--editor-font-size, 12px) * 17 / 15);
     font-weight: 700;
     color: #1e3a8a;
   }
@@ -2037,7 +2101,7 @@
     display: flex;
     align-items: flex-start;
     white-space: normal;
-    padding-left: calc(6px + 14px + var(--list-depth, 0) * 24px);
+    padding-left: calc(6px + 14px + var(--list-depth, 0) * var(--editor-font-size, 12px) * 1.6);
   }
   .rendered .line.list-line .line-content {
     flex: 1;
@@ -2049,7 +2113,7 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    left: calc(6px + 14px + var(--guide-level, 0) * 24px + 9px);
+    left: calc(6px + 14px + var(--guide-level, 0) * var(--editor-font-size, 12px) * 1.6 + var(--editor-font-size, 12px) * 0.6);
     width: 1px;
     background: #e4e4e7;
     pointer-events: none;
@@ -2065,15 +2129,15 @@
   }
   .list-marker.ul-marker,
   .list-marker.task-marker {
-    width: 18px;
+    width: 1.2em;
   }
   .list-marker.ul-marker {
     color: var(--accent-color);
     font-weight: 700;
-    font-size: 16px;
+    font-size: calc(var(--editor-font-size, 12px) * 16 / 15);
   }
   .list-marker.ol-marker {
-    min-width: 18px;
+    min-width: 1.2em;
     justify-content: flex-end;
     padding-right: 2px;
     color: var(--text-secondary);
@@ -2103,8 +2167,8 @@
     height: 3px;
   }
   .task-checkbox {
-    width: 14px;
-    height: 14px;
+    width: 0.95em;
+    height: 0.95em;
     margin: 0;
     cursor: pointer;
     accent-color: var(--accent-color);
@@ -2211,6 +2275,37 @@
     display: flex;
     align-items: center;
     gap: 10px;
+  }
+  .font-size-badge {
+    background: #dbeafe;
+    color: #1d4ed8;
+    border: 1px solid #93c5fd;
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.4;
+    cursor: pointer;
+  }
+  .font-size-badge:hover {
+    background: #bfdbfe;
+    border-color: #60a5fa;
+  }
+  .font-size-toast {
+    position: absolute;
+    right: 18px;
+    bottom: 14px;
+    z-index: 50;
+    pointer-events: none;
+    background: rgba(24, 24, 27, 0.88);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 12px;
+    border-radius: 999px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+    backdrop-filter: blur(4px);
   }
   .mode-badge {
     padding: 2px 8px;

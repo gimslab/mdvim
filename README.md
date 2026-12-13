@@ -239,6 +239,9 @@ macOS에서는 `.app` 번들 또는 `.dmg` 이미지를 생성할 수 있습니�
 | 단축키 | 동작 모드 | 기능 설명 |
 |---|---|---|
 | `Ctrl + E` | 항상 (`always`) | **단일 패인 뷰 전환**: 위지윅 렌더링 뷰 ⟷ 원본 마크다운 코드 뷰 토글 |
+| `Ctrl + =` / `Ctrl + +` / `Cmd + =` | 항상 (`always`) | **폰트 크기 확대 (`+1px`)**: 에디터 본문·제목·목록을 비례 확대 (`8px`~`36px`, Numpad `+` 및 에디터 영역 `Ctrl/Cmd + 마우스 휠 위로` 포함) |
+| `Ctrl + -` / `Cmd + -` | 항상 (`always`) | **폰트 크기 축소 (`-1px`)**: 에디터 본문·제목·목록을 비례 축소 (Numpad `-` 및 에디터 영역 `Ctrl/Cmd + 마우스 휠 아래로` 포함) |
+| `Ctrl + 0` / `Cmd + 0` | 항상 (`always`) | **폰트 크기 초기화**: `config.toml` 기본값(미설정 시 `12px`)으로 복귀 (Numpad `0` 포함) |
 | `Ctrl + Shift + P` / `F1` | 항상 (`always`) | **커맨드 팔레트**: 전체 명령어 및 최근 파일 검색·실행 (한국어/영어 지원) |
 | `Ctrl + T` | 항상 (`always`) | **새 탭**: 새 문서 열기 (`untitled.md`, 중복 시 `untitled-N.md`) |
 | `Ctrl + W` | 항상 (`always`) | **탭 닫기**: 현재 활성 탭 닫기 |
@@ -256,9 +259,15 @@ macOS에서는 `.app` 번들 또는 `.dmg` 이미지를 생성할 수 있습니�
 
 ### 사용자 설정 커스터마이징 (`config.toml`)
 
-키 매핑 및 에디터 설정을 TOML 파일로 커스터마이징할 수 있습니다. 사용자 설정에 지정한 단축키는 기본 단축키 위에 병합(override)됩니다.
+키 매핑 및 에디터 설정(기본 폰트 크기 `fontSize`, 범위 `8`~`36`, 기본값 `12`)을 TOML 파일로 커스터마이징할 수 있습니다. 사용자 설정에 지정한 단축키는 기본 단축키 위에 병합(override)됩니다.
 - **Linux / macOS**: `~/.config/mdvim/config.toml`
 - **Windows**: `%APPDATA%\mdvim\config.toml` (또는 `%USERPROFILE%\.config\mdvim\config.toml`)
+
+```toml
+[general]
+fontSize = 12
+showInlineTitle = true
+```
 
 ---
 

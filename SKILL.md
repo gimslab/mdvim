@@ -77,7 +77,9 @@ mdvim ctl get-state
     "col": 0
   },
   "mode": "n",
-  "blocking": false
+  "blocking": false,
+  "fontSize": 12,
+  "defaultFontSize": 12
 }
 ```
 
@@ -165,6 +167,9 @@ node bin/mdvim-ctl.js insert-text "안녕하세요, AI가 작성한 마크다운
 | `view.setRendered`| `View` | Switch to Rendered WYSIWYG View | - |
 | `view.setCode`    | `View` | Switch to Raw Markdown Code View | - |
 | `view.toggleInlineTitle` | `View` | Toggle Obsidian-style inline document title (filename header) in Rendered View | - |
+| `view.fontSizeIncrease` | `View` | Increase editor font size by 1px (`8`–`36px`) | `Ctrl+=` |
+| `view.fontSizeDecrease` | `View` | Decrease editor font size by 1px (`8`–`36px`) | `Ctrl+-` |
+| `view.fontSizeReset` | `View` | Reset editor font size to configured `config.toml` default (`12px`) | `Ctrl+0` |
 | `format.toggleBold`| `Format` | Toggle Bold (`**text**`) on word at cursor | `Ctrl+B` |
 | `format.toggleItalic`| `Format` | Toggle Italic (`*text*`) on word at cursor | `Ctrl+I` |
 | `format.toggleStrikethrough`| `Format` | Toggle Strikethrough (`~~text~~`) on word at cursor | `Ctrl+D` |

@@ -15,6 +15,11 @@ export interface Messages {
   visualMode: string;
   commandMode: string;
   lineCol: (ln: number, col: number) => string;
+  fontSizeChanged: (size: number) => string;
+  fontSizeReset: (size: number) => string;
+  fontSizeMin: (size: number) => string;
+  fontSizeMax: (size: number) => string;
+  fontSizeResetTooltip: (defaultSize: number) => string;
 }
 
 export const dictionaries: Record<Locale, Messages> = {
@@ -33,6 +38,12 @@ export const dictionaries: Record<Locale, Messages> = {
     visualMode: 'VISUAL',
     commandMode: 'COMMAND',
     lineCol: (ln, col) => `줄 ${ln}, 열 ${col}`,
+    fontSizeChanged: (size) => `폰트 크기: ${size}px`,
+    fontSizeReset: (size) => `폰트 크기 초기화: ${size}px`,
+    fontSizeMin: (size) => `폰트 크기: ${size}px (최소)`,
+    fontSizeMax: (size) => `폰트 크기: ${size}px (최대)`,
+    fontSizeResetTooltip: (defaultSize) =>
+      `클릭하여 기본 폰트 크기(${defaultSize}px)로 초기화 (Ctrl+0)`,
   },
   en: {
     renderedView: 'Rendered View',
@@ -49,6 +60,12 @@ export const dictionaries: Record<Locale, Messages> = {
     visualMode: 'VISUAL',
     commandMode: 'COMMAND',
     lineCol: (ln, col) => `Ln ${ln}, Col ${col}`,
+    fontSizeChanged: (size) => `Font size: ${size}px`,
+    fontSizeReset: (size) => `Font size reset: ${size}px`,
+    fontSizeMin: (size) => `Font size: ${size}px (min)`,
+    fontSizeMax: (size) => `Font size: ${size}px (max)`,
+    fontSizeResetTooltip: (defaultSize) =>
+      `Click to reset font size to default (${defaultSize}px) (Ctrl+0)`,
   },
 };
 
