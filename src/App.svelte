@@ -103,7 +103,7 @@
 
   let config = $state({ ...defaultConfig });
   let msg = $derived(t(config.locale));
-  let showInspector = $state(true);
+  let showInspector = $state(false);
   let showCommandPalette = $state(false);
   let appInitialized = $state(false);
   let statusNotice = $state<string | null>(null);
