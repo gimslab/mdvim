@@ -390,3 +390,151 @@ export function reparseCompletedLines(
 
   return { model: nextModel, bufferChanged, newCursorCol };
 }
+
+export type ListItemKind = 'ul' | 'task' | 'ol';
+
+export interface LineListMeta {
+  kind: ListItemKind;
+  depth: number;
+  checked?: boolean;
+  marker?: string;
+}
+
+export interface ParsedListPrefix {
+  kind: ListItemKind;
+  indentCols: number;
+  checked?: boolean;
+  marker?: string;
+}
+
+export function getLeadingIndentCols(prefix: string, tabSize = 4): number {
+  let cols = 0;
+  for (let i = 0; i < prefix.length; i++) {
+    const ch = prefix[i];
+    if (ch === ' ') {
+      cols += 1;
+    } else if (ch === '\t') {
+      cols += tabSize - (cols % tabSize);
+    } else {
+      break;
+    }
+  }
+  return cols;
+}
+
+export function parseListPrefix(prefix: string): ParsedListPrefix | null {
+  if (!prefix) return null;
+
+  const taskMatch = /^([ \t]*)[-*+] \[([ xX])\] $/.exec(prefix);
+  if (taskMatch) {
+    return {
+      kind: 'task',
+      indentCols: getLeadingIndentCols(taskMatch[1]),
+      checked: taskMatch[2] === 'x' || taskMatch[2] === 'X',
+    };
+  }
+
+  const ulMatch = /^([ \t]*)[-*+] $/.exec(prefix);
+  if (ulMatch) {
+    return {
+      kind: 'ul',
+      indentCols: getLeadingIndentCols(ulMatch[1]),
+    };
+  }
+
+  const olMatch = /^([ \t]*)(\d+\.) $/.exec(prefix);
+  if (olMatch) {
+    return {
+      kind: 'ol',
+      indentCols: getLeadingIndentCols(olMatch[1]),
+      marker: olMatch[2],
+    };
+  }
+
+  return null;
+}
+
+export function computeListLayout(model: ProjectedLine[]): (LineListMeta | null)[] {
+  const result: (LineListMeta | null)[] = new Array(model.length).fill(null);
+  let indentStack: number[] = [];
+
+  for (let i = 0; i < model.length; i++) {
+    const line = model[i];
+    const parsed = line.revealed
+      ? parseListPrefix(parseLine(serializeLine(line)).prefix)
+      : parseListPrefix(line.prefix);
+
+    if (!parsed) {
+      if (!line.revealed) {
+        const isBlank =
+          line.prefix === '' && line.chars.every((ch) => ch.c === ' ' || ch.c === '\t');
+        if (!isBlank) {
+          const rawIndent = getLeadingIndentCols(
+            line.prefix || line.chars.map((c) => c.c).join('')
+          );
+          if (rawIndent === 0 || line.prefix !== '') {
+            indentStack = [];
+          }
+        }
+      }
+      continue;
+    }
+
+    const col = parsed.indentCols;
+    if (indentStack.length === 0) {
+      if (col >= 4) {
+        const levels = Math.floor(col / 4);
+        indentStack = Array.from({ length: levels + 1 }, (_, k) => k * 4);
+        indentStack[indentStack.length - 1] = col;
+      } else {
+        indentStack = [col];
+      }
+    } else {
+      while (indentStack.length > 1 && col < indentStack[indentStack.length - 1] + 2) {
+        if (col >= indentStack[indentStack.length - 1]) {
+          break;
+        }
+        indentStack.pop();
+      }
+
+      const top = indentStack[indentStack.length - 1];
+      if (col >= top + 2) {
+        const step =
+          indentStack.length >= 2
+            ? Math.max(2, indentStack[indentStack.length - 1] - indentStack[indentStack.length - 2])
+            : col >= 4 && col % 4 === 0
+              ? 4
+              : col - top;
+        if (col - top >= step * 2) {
+          const stepsCount = Math.floor((col - top) / step);
+          for (let k = 1; k < stepsCount; k++) {
+            indentStack.push(top + k * step);
+          }
+        }
+        indentStack.push(col);
+      } else if (col < top) {
+        indentStack = [col];
+      }
+    }
+
+    if (!line.revealed) {
+      result[i] = {
+        kind: parsed.kind,
+        depth: indentStack.length - 1,
+        ...(parsed.checked !== undefined ? { checked: parsed.checked } : {}),
+        ...(parsed.marker !== undefined ? { marker: parsed.marker } : {}),
+      };
+    }
+  }
+
+  return result;
+}
+
+export function formatInlineTitle(tabTitle: string, isStdin = false): string | null {
+  if (isStdin) return null;
+  const trimmed = tabTitle.trim();
+  if (!trimmed) return null;
+  const stripped = trimmed.replace(/\.(?:md|markdown)$/i, '');
+  return stripped.length > 0 ? stripped : trimmed;
+}
+

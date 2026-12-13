@@ -29,6 +29,7 @@ describe('mdvim configuration system', () => {
 [general]
 locale = "en"
 theme = "dark"
+showInlineTitle = false
 
 [shortcuts.always]
 "Ctrl+K" = "editor.toggleInspector"
@@ -43,6 +44,7 @@ theme = "dark"
     const parsed = parseTomlConfig(toml);
     expect(parsed.locale).toBe('en');
     expect(parsed.theme).toBe('dark');
+    expect(parsed.showInlineTitle).toBe(false);
     expect(parsed.shortcuts?.length).toBe(3);
 
     const merged: MdvimConfig = {
@@ -51,6 +53,7 @@ theme = "dark"
       shortcuts: mergeShortcutRules(defaultConfig.shortcuts, parsed.shortcuts),
     };
 
+    expect(merged.showInlineTitle).toBe(false);
     expect(resolveShortcut(merged, 'Ctrl+K', 'n')).toBe('editor.toggleInspector');
     expect(resolveShortcut(merged, 'Ctrl+L', 'n')).toBe('format.toggleCheckbox');
     expect(resolveShortcut(merged, 'Ctrl+L', 'i')).toBe('format.toggleCheckbox');
@@ -60,14 +63,17 @@ theme = "dark"
   });
 
   it('serializes config roundtrip cleanly', () => {
+    expect(defaultConfig.showInlineTitle).toBe(true);
     const toml = serializeTomlConfig(defaultConfig);
     expect(toml).toContain('[general]');
     expect(toml).toContain('locale = "ko"');
+    expect(toml).toContain('showInlineTitle = true');
     expect(toml).toContain('[shortcuts.always]');
     expect(toml).toContain('"Ctrl+Shift+P" = "palette.open"');
 
     const parsed = parseTomlConfig(toml);
     expect(parsed.locale).toBe('ko');
+    expect(parsed.showInlineTitle).toBe(true);
     expect(parsed.shortcuts?.length).toBe(defaultConfig.shortcuts.length);
   });
 });

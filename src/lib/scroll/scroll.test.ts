@@ -146,5 +146,69 @@ describe('scrollEditorCursorIntoView', () => {
     // visibleTop = 40 + 28 = 68. targetTop = 48 -> delta = -20 -> 300 - 20 = 280
     expect(mockPaneEl.scrollTop).toBe(280);
   });
+
+  it('snaps to 0 when cursor returns to row 0 and .inline-title sits above row 0', () => {
+    const mockInlineTitleEl = {
+      getBoundingClientRect: () => ({ top: 10, bottom: 46, height: 36 }),
+    } as unknown as HTMLElement;
+    const mockFirstLineEl = {
+      getBoundingClientRect: () => ({ top: 62, bottom: 86 }),
+    } as unknown as HTMLElement;
+    const mockCursorEl = {
+      getBoundingClientRect: () => ({ top: 62, bottom: 86 }),
+    } as unknown as HTMLElement;
+
+    const mockPaneEl = {
+      scrollTop: 50,
+      scrollHeight: 1600,
+      clientHeight: 500,
+      getBoundingClientRect: () => ({ top: 40, bottom: 540 }),
+      querySelector: (selector: string) => {
+        if (selector === '.inline-title') return mockInlineTitleEl;
+        if (selector === '.line') return mockFirstLineEl;
+        if (selector.includes('.cursor-block')) return mockCursorEl;
+        return null;
+      },
+    } as unknown as HTMLElement;
+
+    scrollEditorCursorIntoView(mockPaneEl, 0, 100);
+    // topSnapThreshold = (62 - 10) + 28 = 80; raw nextScrollTop = 50 - (68 - 62) = 44 <= 80 -> 0
+    expect(mockPaneEl.scrollTop).toBe(0);
+  });
 });
+
+describe('computeNextScrollTop topSnapThreshold', () => {
+  it('snaps to 0 when cursorRow is 0 and nextScrollTop <= topSnapThreshold, but not above it', () => {
+    const base = {
+      scrollHeight: 2000,
+      clientHeight: 500,
+      paneTop: 40,
+      cursorRow: 0,
+      totalLines: 80,
+      scrollMargin: DEFAULT_SCROLL_MARGIN_PX,
+      topSnapThreshold: 80,
+    };
+
+    // visibleTop = 40 + 28 = 68. targetTop = 58 -> delta = 10. 58 - 10 = 48 <= 80 -> snaps to 0
+    expect(
+      computeNextScrollTop({
+        ...base,
+        scrollTop: 58,
+        targetTop: 58,
+        targetBottom: 82,
+      })
+    ).toBe(0);
+
+    // scrollTop = 130, targetTop = 58 -> delta = 10. 130 - 10 = 120 > 80 -> stays 120
+    expect(
+      computeNextScrollTop({
+        ...base,
+        scrollTop: 130,
+        targetTop: 58,
+        targetBottom: 82,
+      })
+    ).toBe(120);
+  });
+});
+
 

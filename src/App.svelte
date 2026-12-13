@@ -24,8 +24,11 @@
     revealLine,
     renderedColToRawCol,
     rawColToRenderedCol,
+    computeListLayout,
+    formatInlineTitle,
     type ProjectedLine,
     type StyledChar,
+    type LineListMeta,
   } from './lib/projection';
   import { scrollEditorCursorIntoView } from './lib/scroll';
   import { createDefaultRegistry } from './lib/commands/defaults';
@@ -139,6 +142,18 @@
   let activeTabIndex = $state(0);
   let activeTab = $derived(tabs[activeTabIndex]);
   let rawMarkdownPreview = $derived(serializeMarkdown(activeTab.mdModel));
+  let renderedListLayout = $derived(
+    activeTab.viewMode === 'rendered' ? computeListLayout(activeTab.mdModel) : []
+  );
+  let inlineTitle = $derived(
+    activeTab.viewMode === 'rendered' && config.showInlineTitle
+      ? formatInlineTitle(activeTab.title, activeTab.isStdin)
+      : null
+  );
+
+  function range(n: number): number[] {
+    return Array.from({ length: n }, (_, i) => i);
+  }
 
   let nvimState = $state<NvimState>({
     lines: [],
@@ -1163,6 +1178,7 @@
   const commandRegistry = createDefaultRegistry({
     toggleViewMode: () => switchViewMode(activeTab.viewMode === 'rendered' ? 'code' : 'rendered'),
     switchViewMode: (m) => switchViewMode(m),
+    toggleInlineTitle: () => { config.showInlineTitle = !config.showInlineTitle; },
     toggleBold: () => toggleBoldUnderCursor(),
     toggleItalic: () => toggleItalicUnderCursor(),
     toggleStrikethrough: () => toggleStrikethroughUnderCursor(),
@@ -1411,7 +1427,13 @@
     }
   }
 
-  function computeLineClass(rowIdx: number, prefix: string | undefined, viewMode: string, cursorRow: number): string {
+  function computeLineClass(
+    rowIdx: number,
+    prefix: string | undefined,
+    viewMode: string,
+    cursorRow: number,
+    listMeta?: LineListMeta | null
+  ): string {
     let cls = 'line';
     if (rowIdx === cursorRow) cls += ' active-line';
     if (viewMode === 'rendered' && prefix) {
@@ -1419,13 +1441,15 @@
         cls += ' hr-line';
         return cls;
       }
+      if (listMeta) {
+        cls += ` list-line ${listMeta.kind === 'task' ? 'task-item' : listMeta.kind}`;
+        return cls;
+      }
       const trimmed = prefix.trim();
       if (trimmed === '#') cls += ' h1';
       else if (trimmed === '##') cls += ' h2';
       else if (trimmed === '###') cls += ' h3';
       else if (/^#{4,6}$/.test(trimmed)) cls += ' h4';
-      else if (/^\s*[-*+] \[[ xX]\] $/.test(prefix)) cls += ' task-item';
-      else if (/^\s*[-*+] $/.test(prefix)) cls += ' ul';
       else if (/^\s*>+ $/.test(prefix)) cls += ' quote';
     }
     return cls;
@@ -1598,6 +1622,7 @@
     void nvimState.mode;
     void nvimState.lines.length;
     void activeTab.viewMode;
+    void config.showInlineTitle;
     void isComposing;
     void preeditText;
     scrollCursorIntoView();
@@ -1756,17 +1781,20 @@
         onkeydown={handleKeyDown}
       ></textarea>
 
+      {#if inlineTitle}
+        <h1 class="inline-title">{inlineTitle}</h1>
+      {/if}
+
       <div class="lines-container">
         {#each nvimState.lines as lineText, rowIdx}
           {@const modelLine = activeTab.mdModel[rowIdx]}
+          {@const listMeta = renderedListLayout[rowIdx] ?? null}
           {@const isHr = activeTab.viewMode === 'rendered' && modelLine && isHorizontalRulePrefix(modelLine.prefix) && lineText.length === 0}
           {@const segments = buildLineSegments(lineText, rowIdx)}
-          <div class={computeLineClass(rowIdx, modelLine?.prefix, activeTab.viewMode, nvimState.cursor_row)}>{#if isHr}<span class="hr-bar {rowIdx === nvimState.cursor_row ? 'hr-active' : ''}"></span>{:else}{#if activeTab.viewMode === 'rendered' && modelLine && /^\s*[-*+] \[[ xX]\] $/.test(modelLine.prefix)}<input
-                type="checkbox"
-                class="task-checkbox"
-                checked={/\[[xX]\]/.test(modelLine.prefix)}
-                onchange={() => toggleCheckboxOnLine(rowIdx)}
-              />{/if}{#each segments as seg}{#if seg.cls}<span class={seg.cls} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={(e) => handleSegmentClick(e, seg.href)}>{seg.text}</span>{:else}{seg.text}{/if}{/each}{/if}</div>
+          <div
+            class={computeLineClass(rowIdx, modelLine?.prefix, activeTab.viewMode, nvimState.cursor_row, listMeta)}
+            style={listMeta ? `--list-depth: ${listMeta.depth};` : undefined}
+          >{#if isHr}<span class="hr-bar {rowIdx === nvimState.cursor_row ? 'hr-active' : ''}"></span>{:else if listMeta}{#each range(listMeta.depth) as guideIdx}<span class="indent-guide" style="--guide-level: {guideIdx};" aria-hidden="true"></span>{/each}{#if listMeta.kind === 'task'}<span class="list-marker task-marker"><input type="checkbox" class="task-checkbox" tabindex="-1" checked={Boolean(listMeta.checked)} onchange={() => toggleCheckboxOnLine(rowIdx)} /></span>{:else if listMeta.kind === 'ol'}<span class="list-marker ol-marker" aria-hidden="true">{listMeta.marker}</span>{:else}<span class="list-marker ul-marker" aria-hidden="true">•</span>{/if}<span class="line-content">{#each segments as seg}{#if seg.cls}<span class={seg.cls} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={(e) => handleSegmentClick(e, seg.href)}>{seg.text}</span>{:else}{seg.text}{/if}{/each}</span>{:else}{#each segments as seg}{#if seg.cls}<span class={seg.cls} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={(e) => handleSegmentClick(e, seg.href)}>{seg.text}</span>{:else}{seg.text}{/if}{/each}{/if}</div>
         {/each}
       </div>
     </main>
@@ -1946,6 +1974,7 @@
     border-radius: 6px;
     padding: 10px;
     white-space: pre-wrap;
+    tab-size: 4;
     overflow-y: auto;
   }
   .ime-input {
@@ -1958,11 +1987,24 @@
     height: 16px;
     z-index: -1;
   }
+  .inline-title {
+    margin: 0 0 16px 0;
+    padding: 0 6px;
+    font-family: 'Pretendard', 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--text-primary);
+    letter-spacing: -0.01em;
+    word-break: break-word;
+    user-select: text;
+  }
   .line {
     min-height: 1.65em;
     line-height: 1.65;
     white-space: pre-wrap;
     word-break: break-all;
+    tab-size: 4;
     padding: 1px 6px;
     border-radius: 4px;
     font-family: 'JetBrains Mono', 'D2Coding', monospace;
@@ -1990,10 +2032,53 @@
     font-weight: 700;
     color: #1e3a8a;
   }
-  .rendered .line.ul::before {
-    content: '• ';
+  .rendered .line.list-line {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    white-space: normal;
+    padding-left: calc(6px + 14px + var(--list-depth, 0) * 24px);
+  }
+  .rendered .line.list-line .line-content {
+    flex: 1;
+    min-width: 0;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .indent-guide {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(6px + 14px + var(--guide-level, 0) * 24px + 9px);
+    width: 1px;
+    background: #e4e4e7;
+    pointer-events: none;
+  }
+  .list-marker {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    height: 1.65em;
+    margin-right: 4px;
+    user-select: none;
+  }
+  .list-marker.ul-marker,
+  .list-marker.task-marker {
+    width: 18px;
+  }
+  .list-marker.ul-marker {
     color: var(--accent-color);
-    font-weight: bold;
+    font-weight: 700;
+    font-size: 16px;
+  }
+  .list-marker.ol-marker {
+    min-width: 18px;
+    justify-content: flex-end;
+    padding-right: 2px;
+    color: var(--text-secondary);
+    font-weight: 600;
+    font-size: 0.92em;
   }
   .rendered .line.quote {
     border-left: 3px solid #93c5fd;
@@ -2018,9 +2103,11 @@
     height: 3px;
   }
   .task-checkbox {
-    margin-right: 6px;
+    width: 14px;
+    height: 14px;
+    margin: 0;
     cursor: pointer;
-    vertical-align: middle;
+    accent-color: var(--accent-color);
   }
   .bold-run {
     font-weight: 700;

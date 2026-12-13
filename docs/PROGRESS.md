@@ -45,6 +45,8 @@
   - [x] 서식 경계 입력 규칙 (교체 시 첫 글자 서식 상속, 삽입 시 왼쪽 인접 서식 상속, 공백 마커 외부 정규화)
   - [x] 렌더링 뷰에서 마크다운 문법 직접 입력 시 줄 이탈/Normal 모드 전환 즉시 렌더링 (`reparseCompletedLines`)
   - [x] 렌더링 뷰 목록(`-`, `1.`, `- [ ]`) 및 인용(`>`) 줄바꿈 자동 완성 및 빈 항목 해제
+  - [x] 옵시디언 스타일 목록 들여쓰기(1단계 포함)·세로 가이드선·체크박스/번호목록 마커 정렬 (`computeListLayout`)
+  - [x] 옵시디언 스타일 읽기 전용 인라인 문서 제목 표시(`showInlineTitle`, `view.toggleInlineTitle`)
   - [x] 체크박스 마우스 클릭 및 단축키(`Ctrl+L`, `format.toggleCheckbox`) 토글 지원
 - [x] **서식 보존 복사/붙여넣기 (Rich Yank & Paste)**:
   - [x] `TextYankPost` 이벤트 연동 및 사이드카 레지스터 맵 저장
@@ -140,6 +142,7 @@
 
 | 날짜 | 주요 변경 내용 | 관련 커밋 |
 |---|---|---|
+| 2026-12-13 | 옵시디언 스타일 목록 들여쓰기(1단계 포함, 세로 가이드선, 체크박스/번호목록 정렬) 및 읽기 전용 인라인 문서 제목(`showInlineTitle`, `view.toggleInlineTitle`) 구현 | — |
 | 2026-11-12 | macOS(`Cmd+Q`), Windows/Linux(`Alt+F4`, `Ctrl+Q`) 등 OS별 앱 종료 단축키(`app.quit`) 및 창 종료 시 자동 저장 통합 처리 | `ac66181` |
 | 2026-11-12 | CLI 실행 환경 지원(`mdvim ~/docs/test.md`, `+line`, `+/pattern`, `-R`, `--wait`, `--code`, `stdin`/`stdout` 파이프라인, `mdvim ctl` 네이티브 통합, PATH 심볼릭 링크 자동 설치) 구현 | `9a8e08a` |
 | 2026-11-12 | 커서 이동 시 뷰포트 자동 스크롤(`scrollEditorCursorIntoView`) 및 탭 전환 시 커서/스크롤 위치 보존 구현 | `a0f1f04` |

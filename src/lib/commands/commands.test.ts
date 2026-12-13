@@ -64,3 +64,45 @@ describe('CommandRegistry', () => {
     expect(reg.search('')).toHaveLength(2);
   });
 });
+
+import { createDefaultRegistry } from './defaults';
+
+describe('createDefaultRegistry', () => {
+  it('registers view.toggleInlineTitle and invokes callback on execution', async () => {
+    let toggled = false;
+    const reg = createDefaultRegistry({
+      toggleViewMode: () => {},
+      switchViewMode: () => {},
+      toggleInlineTitle: () => {
+        toggled = true;
+      },
+      toggleBold: () => {},
+      toggleItalic: () => {},
+      toggleCode: () => {},
+      newTab: () => {},
+      nextTab: () => {},
+      prevTab: () => {},
+      closeActiveTab: () => {},
+      toggleInspector: () => {},
+    });
+
+    const ctx: CommandContext = {
+      activeTab: {
+        id: 'tab-1',
+        title: 'test.md',
+        viewMode: 'rendered',
+        rawMarkdown: '# Hi',
+        dirty: false,
+      },
+      cursor: { row: 0, col: 0 },
+      mode: 'n',
+      tabsCount: 1,
+      activeTabIndex: 0,
+    };
+
+    expect(reg.get('view.toggleInlineTitle')).toBeDefined();
+    await reg.execute('view.toggleInlineTitle', ctx);
+    expect(toggled).toBe(true);
+  });
+});
+

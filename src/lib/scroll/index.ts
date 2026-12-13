@@ -17,6 +17,8 @@ export interface ScrollMetrics {
   totalLines: number;
   /** Desired top/bottom scroll margin in pixels (default: 28) */
   scrollMargin?: number;
+  /** Threshold below which row-0 upward scroll snaps to 0 (accommodates inline title header) */
+  topSnapThreshold?: number;
 }
 
 export const DEFAULT_SCROLL_MARGIN_PX = 28;
@@ -50,8 +52,9 @@ export function computeNextScrollTop(m: ScrollMetrics): number {
   if (m.targetTop < visibleTop) {
     const delta = visibleTop - m.targetTop;
     nextScrollTop = m.scrollTop - delta;
-    // Snap to 0 when on the first line and near the top so top padding is fully visible
-    if (m.cursorRow === 0 && nextScrollTop <= desiredMargin) {
+    const topSnap = m.topSnapThreshold ?? desiredMargin;
+    // Snap to 0 when on the first line and near the top so top padding and inline title are fully visible
+    if (m.cursorRow === 0 && nextScrollTop <= topSnap) {
       nextScrollTop = 0;
     }
   } else if (m.targetBottom > visibleBottom) {
@@ -90,6 +93,22 @@ export function scrollEditorCursorIntoView(
   const paneRect = editorPaneEl.getBoundingClientRect();
   const targetRect = cursorEl.getBoundingClientRect();
 
+  let topSnapThreshold = scrollMargin;
+  const inlineTitleEl = editorPaneEl.querySelector<HTMLElement>('.inline-title');
+  if (inlineTitleEl) {
+    const titleRect = inlineTitleEl.getBoundingClientRect();
+    const firstLineEl = editorPaneEl.querySelector<HTMLElement>('.line');
+    if (firstLineEl) {
+      const firstLineRect = firstLineEl.getBoundingClientRect();
+      topSnapThreshold = Math.max(
+        scrollMargin,
+        Math.ceil(firstLineRect.top - titleRect.top) + scrollMargin
+      );
+    } else {
+      topSnapThreshold = Math.max(scrollMargin, Math.ceil(titleRect.height) + scrollMargin);
+    }
+  }
+
   const nextScrollTop = computeNextScrollTop({
     scrollTop: editorPaneEl.scrollTop,
     scrollHeight: editorPaneEl.scrollHeight,
@@ -100,6 +119,7 @@ export function scrollEditorCursorIntoView(
     cursorRow,
     totalLines,
     scrollMargin,
+    topSnapThreshold,
   });
 
   if (nextScrollTop !== editorPaneEl.scrollTop) {

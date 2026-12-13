@@ -199,3 +199,138 @@ describe('reveal line', () => {
     expect(left.bufferChanged).toBe(true);
   });
 });
+
+import {
+  getLeadingIndentCols,
+  parseListPrefix,
+  computeListLayout,
+  formatInlineTitle,
+} from './index';
+
+describe('list indentation layout', () => {
+  it('computes leading indent columns with spaces and tabs', () => {
+    expect(getLeadingIndentCols('')).toBe(0);
+    expect(getLeadingIndentCols('  ')).toBe(2);
+    expect(getLeadingIndentCols('    ')).toBe(4);
+    expect(getLeadingIndentCols('\t')).toBe(4);
+    expect(getLeadingIndentCols('\t\t')).toBe(8);
+    expect(getLeadingIndentCols('  \t')).toBe(4);
+    expect(getLeadingIndentCols(' \t- item')).toBe(4);
+  });
+
+  it('parses unordered, task, and ordered list prefixes', () => {
+    expect(parseListPrefix('- ')).toEqual({ kind: 'ul', indentCols: 0 });
+    expect(parseListPrefix('  * ')).toEqual({ kind: 'ul', indentCols: 2 });
+    expect(parseListPrefix('\t+ ')).toEqual({ kind: 'ul', indentCols: 4 });
+    expect(parseListPrefix('- [ ] ')).toEqual({ kind: 'task', indentCols: 0, checked: false });
+    expect(parseListPrefix('\t- [x] ')).toEqual({ kind: 'task', indentCols: 4, checked: true });
+    expect(parseListPrefix('  - [X] ')).toEqual({ kind: 'task', indentCols: 2, checked: true });
+    expect(parseListPrefix('1. ')).toEqual({ kind: 'ol', indentCols: 0, marker: '1.' });
+    expect(parseListPrefix('  12. ')).toEqual({ kind: 'ol', indentCols: 2, marker: '12.' });
+    expect(parseListPrefix('# ')).toBeNull();
+    expect(parseListPrefix('> ')).toBeNull();
+    expect(parseListPrefix('---')).toBeNull();
+    expect(parseListPrefix('')).toBeNull();
+  });
+
+  it('computes nested depths for 2-space and 4-space lists', () => {
+    const twoSpace = parseMarkdown([
+      '- A',
+      '- B',
+      '  - B1',
+      '  - B2',
+      '    - B2a',
+      '  - B3',
+      '- C',
+    ].join('\n'));
+    expect(computeListLayout(twoSpace).map((m) => m?.depth ?? null)).toEqual([0, 0, 1, 1, 2, 1, 0]);
+
+    const fourSpace = parseMarkdown([
+      '- A',
+      '    - A1',
+      '        - A1a',
+      '    - A2',
+      '- B',
+    ].join('\n'));
+    expect(computeListLayout(fourSpace).map((m) => m?.depth ?? null)).toEqual([0, 1, 2, 1, 0]);
+  });
+
+  it('computes nested depths for tab-indented bullets and task checkboxes', () => {
+    const md = [
+      'CouPlanner',
+      'Status (12/11)',
+      '- Workday Data Collection: 9 tables DONE',
+      '- CouIST Data APIs: 8 / 11 DONE',
+      '\t- /base-org-mapping(GET)',
+      '\t- /teams(GET)',
+      '\t- [ ] /reports/dem-cap(POST)',
+      '\t- [x] /reports/cap-brkd(POST)',
+      '\t- /reports/hire-list(POST)',
+      '- CouIST Batch Control APIs:',
+      '\t- /batch-run-request(GET,POST,PATCH)',
+    ].join('\n');
+
+    const layout = computeListLayout(parseMarkdown(md));
+    expect(layout[0]).toBeNull();
+    expect(layout[1]).toBeNull();
+    expect(layout[2]).toEqual({ kind: 'ul', depth: 0 });
+    expect(layout[3]).toEqual({ kind: 'ul', depth: 0 });
+    expect(layout[4]).toEqual({ kind: 'ul', depth: 1 });
+    expect(layout[5]).toEqual({ kind: 'ul', depth: 1 });
+    expect(layout[6]).toEqual({ kind: 'task', depth: 1, checked: false });
+    expect(layout[7]).toEqual({ kind: 'task', depth: 1, checked: true });
+    expect(layout[8]).toEqual({ kind: 'ul', depth: 1 });
+    expect(layout[9]).toEqual({ kind: 'ul', depth: 0 });
+    expect(layout[10]).toEqual({ kind: 'ul', depth: 1 });
+  });
+
+  it('handles ordered lists with markers and nested bullets', () => {
+    const md = ['1. First', '   - Nested', '2. Second'].join('\n');
+    expect(computeListLayout(parseMarkdown(md))).toEqual([
+      { kind: 'ol', depth: 0, marker: '1.' },
+      { kind: 'ul', depth: 1 },
+      { kind: 'ol', depth: 0, marker: '2.' },
+    ]);
+  });
+
+  it('preserves depth across blank lines in loose lists and resets on headings/paragraphs', () => {
+    const md = ['- A', '', '  - A1', '', 'Paragraph', '  - B1'].join('\n');
+    expect(computeListLayout(parseMarkdown(md)).map((m) => m?.depth ?? null)).toEqual([
+      0,
+      null,
+      1,
+      null,
+      null,
+      0,
+    ]);
+  });
+
+  it('skips revealed lines without resetting child list depth', () => {
+    const model = parseMarkdown('- Parent\n  - Child');
+    model[0] = _rv(model[0]);
+    expect(computeListLayout(model)).toEqual([null, { kind: 'ul', depth: 1 }]);
+  });
+
+  it('handles multi-level jumps and single-space tolerance', () => {
+    const jump = parseMarkdown('- Root\n\t\t- Deep');
+    expect(computeListLayout(jump).map((m) => m?.depth ?? null)).toEqual([0, 2]);
+
+    const tolerant = parseMarkdown('- A\n - B');
+    expect(computeListLayout(tolerant).map((m) => m?.depth ?? null)).toEqual([0, 0]);
+  });
+});
+
+describe('formatInlineTitle', () => {
+  it('strips .md and .markdown extensions and handles special titles', () => {
+    expect(formatInlineTitle('261211(Fr) Transfer Daily Report.md')).toBe(
+      '261211(Fr) Transfer Daily Report'
+    );
+    expect(formatInlineTitle('notes.markdown')).toBe('notes');
+    expect(formatInlineTitle('README.MD')).toBe('README');
+    expect(formatInlineTitle('2026.12.11 log.md')).toBe('2026.12.11 log');
+    expect(formatInlineTitle('untitled.md')).toBe('untitled');
+    expect(formatInlineTitle('notes.txt')).toBe('notes.txt');
+    expect(formatInlineTitle('[stdin]', true)).toBeNull();
+  });
+});
+

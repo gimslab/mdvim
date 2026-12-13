@@ -3,6 +3,7 @@ import { CommandRegistry, type CommandDefinition } from './index';
 export function createDefaultRegistry(actions: {
   toggleViewMode: () => void | Promise<void>;
   switchViewMode: (mode: 'rendered' | 'code') => void | Promise<void>;
+  toggleInlineTitle?: () => void;
   toggleBold: () => void;
   toggleItalic: () => void;
   toggleStrikethrough?: () => void;
@@ -45,6 +46,13 @@ export function createDefaultRegistry(actions: {
       titleEn: 'View: Switch to Code View',
       category: 'View',
       action: () => actions.switchViewMode('code'),
+    },
+    {
+      id: 'view.toggleInlineTitle',
+      titleKo: '뷰: 파일 이름 인라인 제목 표시 토글',
+      titleEn: 'View: Toggle Inline Document Title',
+      category: 'View',
+      action: () => actions.toggleInlineTitle?.(),
     },
     {
       id: 'editor.toggleInspector',

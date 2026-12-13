@@ -164,6 +164,7 @@ node bin/mdvim-ctl.js insert-text "안녕하세요, AI가 작성한 마크다운
 | `view.toggleMode` | `View` | Toggle between Rendered WYSIWYG & Raw Code | `Ctrl+E` |
 | `view.setRendered`| `View` | Switch to Rendered WYSIWYG View | - |
 | `view.setCode`    | `View` | Switch to Raw Markdown Code View | - |
+| `view.toggleInlineTitle` | `View` | Toggle Obsidian-style inline document title (filename header) in Rendered View | - |
 | `format.toggleBold`| `Format` | Toggle Bold (`**text**`) on word at cursor | `Ctrl+B` |
 | `format.toggleItalic`| `Format` | Toggle Italic (`*text*`) on word at cursor | `Ctrl+I` |
 | `format.toggleStrikethrough`| `Format` | Toggle Strikethrough (`~~text~~`) on word at cursor | `Ctrl+D` |
