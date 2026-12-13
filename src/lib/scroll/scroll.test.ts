@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   computeNextScrollTop,
+  computeViewportVisibleLines,
+  computePageScrollTop,
   scrollEditorCursorIntoView,
   DEFAULT_SCROLL_MARGIN_PX,
 } from './index';
@@ -211,4 +213,58 @@ describe('computeNextScrollTop topSnapThreshold', () => {
   });
 });
 
+describe('computeViewportVisibleLines and computePageScrollTop', () => {
+  it('scales visible line count inversely with editor fontSize and clamps to [4, 200]', () => {
+    const lines12 = computeViewportVisibleLines(600, 12);
+    const lines24 = computeViewportVisibleLines(600, 24);
+    expect(lines12).toBeGreaterThan(lines24);
+    expect(computeViewportVisibleLines(20, 36)).toBe(4);
+    expect(computeViewportVisibleLines(10000, 8)).toBe(200);
+  });
 
+  it('preserves cursor offset on PageDown and snaps to top/bottom boundaries', () => {
+    const pageDown = computePageScrollTop({
+      scrollTop: 200,
+      scrollHeight: 2000,
+      clientHeight: 500,
+      paneTop: 40,
+      targetTop: 640, // moved 600px below paneTop
+      targetBottom: 665,
+      cursorRow: 30,
+      totalLines: 80,
+      prevCursorOffsetInPane: 100,
+    });
+    // desired = 200 + (640 - 40) - 100 = 700
+    expect(pageDown).toBe(700);
+
+    // Snap to 0 when cursor hits row 0
+    expect(
+      computePageScrollTop({
+        scrollTop: 300,
+        scrollHeight: 2000,
+        clientHeight: 500,
+        paneTop: 40,
+        targetTop: -240,
+        targetBottom: -215,
+        cursorRow: 0,
+        totalLines: 80,
+        prevCursorOffsetInPane: 100,
+      })
+    ).toBe(0);
+
+    // Snap to maxScrollTop when cursor hits last line
+    expect(
+      computePageScrollTop({
+        scrollTop: 1100,
+        scrollHeight: 2000,
+        clientHeight: 500,
+        paneTop: 40,
+        targetTop: 900,
+        targetBottom: 925,
+        cursorRow: 79,
+        totalLines: 80,
+        prevCursorOffsetInPane: 100,
+      })
+    ).toBe(1500);
+  });
+});

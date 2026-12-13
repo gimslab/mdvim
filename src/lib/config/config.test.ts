@@ -195,6 +195,41 @@ describe('buildKeyComboFromEvent', () => {
       buildKeyComboFromEvent({ ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, key: '0', code: 'Digit0' })
     ).toBe('');
   });
+
+  it('normalizes and matches navigation keys (Home, End, PageUp/PgUp, PageDown/PgDn, Arrows, Shift+Tab) and TOML overrides', () => {
+    expect(normalizeKey('PgUp')).toBe(normalizeKey('PageUp'));
+    expect(normalizeKey('Ctrl+PgDn')).toBe(normalizeKey('Ctrl+PageDown'));
+    expect(normalizeKey('Shift+ArrowLeft')).toBe(normalizeKey('Shift+Left'));
+
+    expect(
+      buildKeyComboFromEvent({ ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, key: 'Home', code: 'Home' })
+    ).toBe('Home');
+    expect(
+      buildKeyComboFromEvent({ ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, key: 'Process', code: 'PageDown' })
+    ).toBe('PageDown');
+    expect(
+      buildKeyComboFromEvent({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: 'PageUp', code: 'PageUp' })
+    ).toBe('Ctrl+PageUp');
+    expect(
+      buildKeyComboFromEvent({ ctrlKey: false, metaKey: false, altKey: false, shiftKey: true, key: 'Tab', code: 'Tab' })
+    ).toBe('Shift+Tab');
+
+    const toml = `
+[shortcuts.always]
+"PgDn" = "tab.next"
+"Home" = "nvim"
+`;
+    const parsed = parseTomlConfig(toml);
+    const merged: MdvimConfig = {
+      ...defaultConfig,
+      ...parsed,
+      shortcuts: mergeShortcutRules(defaultConfig.shortcuts, parsed.shortcuts),
+    };
+    expect(resolveShortcut(merged, 'PageDown', 'n')).toBe('tab.next');
+    expect(resolveShortcut(merged, 'Home', 'i')).toBe('nvim');
+    expect(resolveShortcut(merged, 'Ctrl+B', 's')).toBe('format.toggleBold');
+    expect(resolveShortcut(merged, 'Ctrl+B', '\x16')).toBe(null);
+  });
 });
 
 describe('platform-aware clipboard shortcuts', () => {

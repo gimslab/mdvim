@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import type { CommandDefinition, CommandContext } from '../lib/commands';
+  import { computePaletteNextIndex } from '../lib/keymap';
 
   interface Props {
     commands: CommandDefinition[];
@@ -15,6 +16,7 @@
   let query = $state('');
   let selectedIndex = $state(0);
   let inputEl: HTMLInputElement | undefined = $state();
+  let listEl: HTMLDivElement | undefined = $state();
 
   let filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
@@ -38,6 +40,16 @@
     }
   });
 
+  $effect(() => {
+    const idx = selectedIndex;
+    void filtered.length;
+    if (!listEl) return;
+    tick().then(() => {
+      const item = listEl?.querySelectorAll<HTMLElement>('.palette-item')?.[idx];
+      item?.scrollIntoView({ block: 'nearest' });
+    });
+  });
+
   onMount(() => {
     tick().then(() => inputEl?.focus());
   });
@@ -49,19 +61,23 @@
       return;
     }
 
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      if (filtered.length > 0) {
-        selectedIndex = (selectedIndex + 1) % filtered.length;
-      }
-      return;
+    let pageSize = 8;
+    if (listEl) {
+      const firstItem = listEl.querySelector<HTMLElement>('.palette-item');
+      const itemHeight = firstItem?.offsetHeight || 36;
+      pageSize = Math.max(1, Math.floor(listEl.clientHeight / Math.max(1, itemHeight)));
     }
 
-    if (e.key === 'ArrowUp') {
+    const nextIdx = computePaletteNextIndex(
+      e,
+      selectedIndex,
+      filtered.length,
+      pageSize,
+      query.length
+    );
+    if (nextIdx !== null) {
       e.preventDefault();
-      if (filtered.length > 0) {
-        selectedIndex = (selectedIndex - 1 + filtered.length) % filtered.length;
-      }
+      selectedIndex = nextIdx;
       return;
     }
 
@@ -94,7 +110,7 @@
       />
     </div>
 
-    <div class="palette-list">
+    <div class="palette-list" bind:this={listEl}>
       {#if filtered.length === 0}
         <div class="palette-empty">
           {locale === 'ko' ? '일치하는 명령어가 없습니다.' : 'No matching commands found.'}

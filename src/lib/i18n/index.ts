@@ -13,6 +13,7 @@ export interface Messages {
   normalMode: string;
   insertMode: string;
   visualMode: string;
+  selectMode: string;
   commandMode: string;
   lineCol: (ln: number, col: number) => string;
   fontSizeChanged: (size: number) => string;
@@ -41,6 +42,7 @@ export const dictionaries: Record<Locale, Messages> = {
     normalMode: 'NORMAL',
     insertMode: 'INSERT',
     visualMode: 'VISUAL',
+    selectMode: 'SELECT',
     commandMode: 'COMMAND',
     lineCol: (ln, col) => `줄 ${ln}, 열 ${col}`,
     fontSizeChanged: (size) => `폰트 크기: ${size}px`,
@@ -68,6 +70,7 @@ export const dictionaries: Record<Locale, Messages> = {
     normalMode: 'NORMAL',
     insertMode: 'INSERT',
     visualMode: 'VISUAL',
+    selectMode: 'SELECT',
     commandMode: 'COMMAND',
     lineCol: (ln, col) => `Ln ${ln}, Col ${col}`,
     fontSizeChanged: (size) => `Font size: ${size}px`,

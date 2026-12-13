@@ -71,16 +71,71 @@ export function computeNextScrollTop(m: ScrollMetrics): number {
   return Math.max(0, Math.min(maxScrollTop, Math.round(nextScrollTop)));
 }
 
+export function computeViewportVisibleLines(
+  clientHeight: number,
+  fontSize: number
+): number {
+  const lineHeight = Math.max(12, fontSize * 1.65 + 2);
+  return Math.max(4, Math.min(200, Math.floor(clientHeight / lineHeight)));
+}
+
+export function computePageScrollTop(
+  m: ScrollMetrics & { prevCursorOffsetInPane: number }
+): number {
+  if (m.clientHeight <= 0 || m.scrollHeight <= m.clientHeight) {
+    return 0;
+  }
+
+  const maxScrollTop = Math.max(0, m.scrollHeight - m.clientHeight);
+
+  if (m.cursorRow === 0) {
+    return 0;
+  }
+  if (m.cursorRow >= m.totalLines - 1) {
+    return maxScrollTop;
+  }
+
+  const targetHeight = Math.max(0, m.targetBottom - m.targetTop);
+  const clampedPrevOffset = Math.max(
+    0,
+    Math.min(Math.max(0, m.clientHeight - targetHeight), m.prevCursorOffsetInPane)
+  );
+  const rawDesired = m.scrollTop + (m.targetTop - m.paneTop) - clampedPrevOffset;
+  const clampedScrollTop = Math.max(0, Math.min(maxScrollTop, Math.round(rawDesired)));
+  const scrollDelta = clampedScrollTop - m.scrollTop;
+
+  return computeNextScrollTop({
+    ...m,
+    scrollTop: clampedScrollTop,
+    targetTop: m.targetTop - scrollDelta,
+    targetBottom: m.targetBottom - scrollDelta,
+  });
+}
+
+export function measureCursorOffsetInPane(
+  editorPaneEl: HTMLElement | null | undefined
+): number | null {
+  if (!editorPaneEl) return null;
+  const cursorEl =
+    editorPaneEl.querySelector<HTMLElement>('.cursor-block, .cursor-bar') ??
+    editorPaneEl.querySelector<HTMLElement>('.line.active-line');
+  if (!cursorEl) return null;
+  const paneRect = editorPaneEl.getBoundingClientRect();
+  const targetRect = cursorEl.getBoundingClientRect();
+  return targetRect.top - paneRect.top;
+}
+
 /**
  * Measures the active cursor element (or active line fallback) inside `editorPaneEl`
  * and updates `editorPaneEl.scrollTop` immediately if the cursor is outside the
- * comfortable viewport bounds.
+ * comfortable viewport bounds (or preserves relative cursor offset for page moves).
  */
 export function scrollEditorCursorIntoView(
   editorPaneEl: HTMLElement | undefined | null,
   cursorRow: number,
   totalLines: number,
-  scrollMargin = DEFAULT_SCROLL_MARGIN_PX
+  scrollMargin = DEFAULT_SCROLL_MARGIN_PX,
+  preserveOffsetInPane?: number | null
 ): void {
   if (!editorPaneEl) return;
 
@@ -109,7 +164,7 @@ export function scrollEditorCursorIntoView(
     }
   }
 
-  const nextScrollTop = computeNextScrollTop({
+  const baseMetrics: ScrollMetrics = {
     scrollTop: editorPaneEl.scrollTop,
     scrollHeight: editorPaneEl.scrollHeight,
     clientHeight: editorPaneEl.clientHeight,
@@ -120,7 +175,15 @@ export function scrollEditorCursorIntoView(
     totalLines,
     scrollMargin,
     topSnapThreshold,
-  });
+  };
+
+  const nextScrollTop =
+    preserveOffsetInPane !== undefined && preserveOffsetInPane !== null
+      ? computePageScrollTop({
+          ...baseMetrics,
+          prevCursorOffsetInPane: preserveOffsetInPane,
+        })
+      : computeNextScrollTop(baseMetrics);
 
   if (nextScrollTop !== editorPaneEl.scrollTop) {
     editorPaneEl.scrollTop = nextScrollTop;

@@ -141,6 +141,31 @@ flowchart LR
     - **macOS (`always`)**: `Cmd+C`(`edit.copy`), `Cmd+X`(`edit.cut`), `Cmd+V`(`edit.paste`), `Cmd+A`(`edit.selectAll`)를 전역 지원하며, `Ctrl` 조합 키는 순수 Vim 키로 유지합니다.
     - **Linux / Windows**: `visual` 모드(`v`/`V`/`Ctrl+V`)에서 `Ctrl+C`/`Ctrl+X`/`Ctrl+V`, `insert` 모드에서 `Ctrl+V`, 전역(`always`)에서 `Ctrl+Shift+C`/`Ctrl+Shift+X`/`Ctrl+Shift+V`를 지원하여 Normal 모드의 순수 Vim 키(`Ctrl+V` 블록 선택 등)와 충돌을 방지합니다.
 
+### 5.4 기본 네비게이션 및 텍스트 선택 키 명세 (Navi / Edit 모드 공통)
+Vim 표준 모션(`hjkl`, `0`, `^`, `$`, `gg`, `G`, `Ctrl+F/B/D/U` 등)과 별개로 일반 데스크톱 에디터의 기본 네비게이션·선택 키를 렌더링 뷰·코드 뷰, **Navi(Normal/Visual/Operator-pending) 모드와 Edit(Insert/Select) 모드 모두에서 일관되게** 지원합니다.
+
+| 동작 | Linux / Windows | macOS | 기준 및 동작 요약 |
+|---|---|---|---|
+| **줄 맨 앞 / 맨 끝** | `Home` / `End` | `Home`/`End` (`Fn+←/→`), `Cmd+←/→` | 논리 줄(개행 `\n` 기준) `0`번 열 / 끝 (Insert에서 `End`는 EOL 뒤) |
+| **한 페이지 위 / 아래** | `PageUp` / `PageDown` | `PageUp`/`PageDown` (`Fn+↑/↓`) | 실제 `.editor-pane` 높이·`fontSize` 동기화 기준 1화면(약 2줄 겹침) 이동 |
+| **문서 맨 처음 / 맨 끝** | `Ctrl+Home` / `Ctrl+End` | `Ctrl+Home`/`End`, `Cmd+↑/↓` | 1행 0열 / 마지막 행 끝으로 이동 |
+| **단어 좌 / 우 이동** | `Ctrl+←` / `Ctrl+→` | `Option+←` / `Option+→` | 단어 단위 좌·우 이동 (`Cmd+←/→`와 플랫폼별 구분) |
+| **내어쓰기 / 역방향 탭** | `Shift+Tab` | `Shift+Tab` | Neovim `<S-Tab>` 전달 (Insert `<C-d>`, Normal `<<`, Visual `<gv`) |
+| **텍스트 선택 (`Shift` 조합)** | `Shift+←/→/↑/↓/Home/End/PgUp/PgDn`, `Ctrl+Shift+Home/End/←/→` | 동일 + `Cmd+Shift+방향키`, `Opt+Shift+←/→` | Normal에서는 Visual(`v`) 진입·확장, Insert에서는 Select(`s`) 진입·확장 |
+
+- **모드별 세부 동작**:
+  - **Navi (Normal / Visual / Operator-pending)**:
+    - Normal에서 `Shift+이동키` 입력 시 Visual(`v`) 모드로 진입하여 선택 영역을 표시하며(`y`/`d`/`c`/`Backspace` 및 렌더링 뷰 Rich Yank 그대로 동작), Visual 모드에서는 `Shift` 유무와 무관하게 이동 키가 선택 영역을 확장합니다(`Esc`로 해제).
+    - `d<End>`, `y<Home>`, `d<PageDown>` 등 Operator-pending 조합을 지원합니다.
+  - **Edit (Insert / Select)**:
+    - 일반 이동 키(`Home`, `End`, `PageUp`, `PageDown`, 단어 이동 등) 입력 시 **Insert 모드가 해제되지 않고 유지**됩니다(렌더링 뷰에서 줄 이탈 시 [`reparseCompletedLines`](file:///home/antigravity/gimslab/mdvim/src/lib/projection/index.ts#L341-L392) 즉시 렌더링과 양립).
+    - Insert에서 `Shift+이동키` 입력 시 **Select(`s`, exclusive) 모드**로 진입해 선택 하이라이트를 표시합니다. 선택 상태에서 문자 입력(한글 IME 포함) 시 선택 영역이 교체되며 Insert 모드를 유지하고, `Backspace`/`Delete` 시 선택 삭제 후 Insert 유지, `Shift` 없는 이동 키 입력 시 선택을 해제하고 Insert 모드로 계속 이동합니다(`Esc` 시 Normal 복귀).
+- **뷰포트·IME·팔레트·설정 연동**:
+  - **뷰포트 페이지 이동 동기화**: `ResizeObserver` 및 `fontSize`/뷰 모드 변경 시 `.editor-pane` 가시 높이와 폰트 크기로 계산한 줄 수를 백엔드(`nvim_set_viewport_lines`)에 동기화하며, `PageUp`/`PageDown` 및 `Ctrl+F/B` 시 화면 내 상대 커서 오프셋을 유지해 스크롤합니다.
+  - **한글 IME 조합 안전성**: 한글 조합(`preeditText`) 중 네비게이션·선택 키를 누르면 조합 글자를 먼저 버퍼에 확정한 뒤 중복 커밋 없이 이동하며, WebKitGTK/IBus의 비조합 `keyCode === 229`(`Process`) 상태에서도 `event.code` 폴백으로 키 누락을 방지합니다.
+  - **Vim 명령줄(`:`) & 커맨드 팔레트**: 명령줄 입력 중 `Home`/`End` 이동 및 커서 위치 표시를 지원하고, 커맨드 팔레트 목록에서도 `PageUp`/`PageDown` 및 `Home`/`End`(검색어가 비어 있거나 `Ctrl/Cmd` 조합 시) 탐색을 지원합니다.
+  - **`config.toml` 커스터마이징**: `Home`, `End`, `PageUp`(`PgUp`), `PageDown`(`PgDn`), `Left`/`Right`/`Up`/`Down`, `Shift+Tab`, `Delete`, `Backspace` 토큰 정규화를 지원하여 사용자가 원하는 커맨드로 재정의할 수 있습니다.
+
 ---
 
 ## 6. 파일 관리, 저장 및 UI 구성 (MVP 범위)

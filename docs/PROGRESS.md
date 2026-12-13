@@ -99,6 +99,10 @@
   - [x] 키보드/마우스 Visual 선택(`v`, `V`, `Ctrl+V`) DOM 하이라이트 통합 렌더링(`visual_anchor`) 및 Insert 모드 복귀 지원
   - [x] 커스텀 우클릭 컨텍스트 메뉴(잘라내기/복사/붙여넣기/삭제/모두 선택) 및 가운데 버튼 붙여넣기(Linux `PRIMARY` + `CLIPBOARD` 폴백)
   - [x] Rust `arboard` 네이티브 OS 클립보드 연동, 렌더링 뷰 Rich Markdown 복사 & 즉시 파싱 붙여넣기(`undojoin`), 플랫폼별 클립보드 단축키
+- [x] **기본 네비게이션 및 텍스트 선택 키 지원 (Navi / Edit 모드 공통)** ([SPEC.md §5.4](file:///home/gim/projects/mdvim/docs/SPEC.md#L144-L167), [keymap/index.ts](file:///home/gim/projects/mdvim/src/lib/keymap/index.ts)):
+  - [x] `Home`, `End`, `PageUp`, `PageDown`, `Ctrl+Home/End`, 단어 이동(`Ctrl+←/→`, macOS `Option+←/→`), macOS `Cmd+방향키`, `Shift+Tab` 지원 및 `config.toml` 키 토큰 정규화
+  - [x] Normal(`Shift+이동키` → Visual `v` 확장) / Insert(`Shift+이동키` → Select `s` 진입·덮어쓰기·삭제·이동 해제 시 Insert 유지) 선택 동작 및 렌더링/코드 뷰 선택 영역 하이라이트, 상태바 `SELECT` 배지 구현
+  - [x] `.editor-pane` 높이·`fontSize` 기반 Neovim 뷰포트 줄 수 동기화(`nvim_set_viewport_lines`), 페이지 단위 커서 오프셋 보존 스크롤, 명령줄(`:`) `Home`/`End` 커서 표시, 커맨드 팔레트 `PgUp`/`PgDn`/`Home`/`End` 탐색, 한글 IME 조합 중 네비게이션 선확정 처리
 
 ---
 
@@ -148,6 +152,7 @@
 
 | 날짜 | 주요 변경 내용 | 관련 커밋 |
 |---|---|---|
+| 2026-12-13 | Navi(Normal/Visual) / Edit(Insert/Select) 공통 기본 네비게이션(`Home`, `End`, `PageUp`, `PageDown`, `Ctrl+Home/End`, 단어 이동, macOS `Cmd`/`Opt`, `Shift+Tab`), `Shift+이동키` 텍스트 선택 및 하이라이트, 뷰포트 동기화 페이징, IME/명령줄/팔레트/설정 연동 구현 | — |
 | 2026-12-13 | 마우스 조작(클릭/드래그/더블·트리플클릭/`Shift+클릭`/경계 자동 스크롤), Visual 선택 하이라이트 렌더링, 우클릭 컨텍스트 메뉴, 가운데 버튼(`PRIMARY`) 붙여넣기, `arboard` OS 클립보드 및 플랫폼별 단축키 구현 | — |
 | 2026-12-13 | 에디터 기본 폰트 크기(`12px`, `config.toml` `fontSize`) 및 동적 확대/축소/초기화 단축키(`Ctrl/Cmd+=`, `-`, `0`, `Ctrl/Cmd+마우스 휠`), 조건부 상태바 배지·플로팅 토스트 구현 | `27ee2c0` |
 | 2026-12-13 | 옵시디언 스타일 목록 들여쓰기(1단계 포함, 세로 가이드선, 체크박스/번호목록 정렬) 및 읽기 전용 인라인 문서 제목(`showInlineTitle`, `view.toggleInlineTitle`) 구현 | `547b3f3` |

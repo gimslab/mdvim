@@ -116,6 +116,16 @@ export function normalizeKey(key: string): string {
     if (p === 'equal' || p === 'equals') return '=';
     if (p === 'plus' || p === 'add' || p === 'numpadadd') return '+';
     if (p === 'minus' || p === 'subtract' || p === 'numpadsubtract') return '-';
+    if (p === 'pgup' || p === 'pageup') return 'pageup';
+    if (p === 'pgdn' || p === 'pagedown') return 'pagedown';
+    if (p === 'home') return 'home';
+    if (p === 'end') return 'end';
+    if (p === 'arrowleft' || p === 'left') return 'left';
+    if (p === 'arrowright' || p === 'right') return 'right';
+    if (p === 'arrowup' || p === 'up') return 'up';
+    if (p === 'arrowdown' || p === 'down') return 'down';
+    if (p === 'del' || p === 'delete') return 'delete';
+    if (p === 'bs' || p === 'backspace') return 'backspace';
     const digitMatch = /^(?:digit|numpad)([0-9])$/.exec(p);
     if (digitMatch) return digitMatch[1];
     return p;
@@ -146,6 +156,39 @@ export interface KeyEventLike {
   code: string;
 }
 
+const SPECIAL_KEY_MAP: Record<string, string> = {
+  Tab: 'Tab',
+  Home: 'Home',
+  End: 'End',
+  PageUp: 'PageUp',
+  PageDown: 'PageDown',
+  ArrowLeft: 'Left',
+  Left: 'Left',
+  ArrowRight: 'Right',
+  Right: 'Right',
+  ArrowUp: 'Up',
+  Up: 'Up',
+  ArrowDown: 'Down',
+  Down: 'Down',
+  Delete: 'Delete',
+  Del: 'Delete',
+  Backspace: 'Backspace',
+};
+
+const STANDALONE_COMBO_TOKENS = new Set([
+  'Tab',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+  'Left',
+  'Right',
+  'Up',
+  'Down',
+  'Delete',
+  'Backspace',
+]);
+
 export function buildKeyComboFromEvent(e: KeyEventLike): string {
   const hasCtrl = Boolean(e.ctrlKey);
   const hasCmd = Boolean(e.metaKey);
@@ -155,11 +198,17 @@ export function buildKeyComboFromEvent(e: KeyEventLike): string {
   let keyToken = '';
   const key = e.key || '';
   const code = e.code || '';
+  const imeFallbackKey =
+    key === 'Process' || key === 'Unidentified' || !key ? code : key;
 
   if (/^F([1-9]|1[0-2])$/.test(key)) {
     keyToken = key;
   } else if (/^F([1-9]|1[0-2])$/.test(code)) {
     keyToken = code;
+  } else if (SPECIAL_KEY_MAP[key]) {
+    keyToken = SPECIAL_KEY_MAP[key];
+  } else if (SPECIAL_KEY_MAP[imeFallbackKey]) {
+    keyToken = SPECIAL_KEY_MAP[imeFallbackKey];
   } else if (code === 'NumpadAdd') {
     keyToken = '+';
   } else if (code === 'Equal') {
@@ -186,8 +235,6 @@ export function buildKeyComboFromEvent(e: KeyEventLike): string {
     keyToken = key;
   } else if (key.length === 1 && /[a-zA-Z]/.test(key)) {
     keyToken = key.toUpperCase();
-  } else if (key === 'Tab') {
-    keyToken = 'Tab';
   }
 
   if (!keyToken) {
@@ -201,7 +248,11 @@ export function buildKeyComboFromEvent(e: KeyEventLike): string {
   if (hasShift) parts.push('Shift');
   parts.push(keyToken);
 
-  if (parts.length > 1 || /^F([1-9]|1[0-2])$/.test(keyToken) || keyToken === 'Tab') {
+  if (
+    parts.length > 1 ||
+    /^F([1-9]|1[0-2])$/.test(keyToken) ||
+    STANDALONE_COMBO_TOKENS.has(keyToken)
+  ) {
     return parts.join('+');
   }
   return '';
@@ -328,7 +379,12 @@ function findMatchingRule(
   mode: string,
   platform: PlatformKind
 ): ShortcutRule | undefined {
-  const isInsert = mode.startsWith('i');
+  const isInsert =
+    mode.startsWith('i') ||
+    mode.startsWith('R') ||
+    mode.startsWith('s') ||
+    mode.startsWith('S') ||
+    mode.startsWith('\x13');
   const isVisual = mode.startsWith('v') || mode.startsWith('V') || mode.startsWith('\x16');
 
   // 1. Check mode-specific rule first

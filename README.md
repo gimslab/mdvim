@@ -257,6 +257,19 @@ macOS에서는 `.app` 번들 또는 `.dmg` 이미지를 생성할 수 있습니�
 | `Ctrl + I` | 입력 (`insert`) | 커서 위치 단어 *기울임 (`*italic*`)* 토글 |
 | `Ctrl + D` | 입력 (`insert`) | 커서 위치 단어 ~~취소선 (`~~strikethrough~~`)~~ 토글 |
 
+### 기본 네비게이션 및 텍스트 선택 키 (Navi / Edit 모드 공통)
+
+Normal/Visual(Navi) 모드와 Insert/Select(Edit) 모드 모두에서 일반 에디터의 기본 이동·선택 키가 일관되게 동작합니다.
+
+| 키 | 동작 | 비고 |
+|---|---|---|
+| `Home` / `End` (macOS `Cmd+←/→`) | 줄 맨 앞(`0`) / 줄 맨 끝 | 명령줄(`:`) 입력 중에도 동작 |
+| `PageUp` / `PageDown` (macOS `Fn+↑/↓`) | 현재 창·폰트 크기 기준 1페이지 위/아래 | 커맨드 팔레트 목록 이동도 지원 |
+| `Ctrl+Home` / `Ctrl+End` (macOS `Cmd+↑/↓`) | 문서 맨 처음 / 문서 맨 끝 | 커맨드 팔레트 목록 처음/끝 이동 포함 |
+| `Ctrl+←/→` (macOS `Option+←/→`) | 단어 단위 좌/우 이동 | — |
+| `Shift+Tab` | 내어쓰기 / 들여쓰기 레벨 감소 | Normal(`<<`), Insert(`<C-d>`), Visual(`<gv`) |
+| `Shift+이동키` (`←/→/↑/↓/Home/End/PgUp/PgDn` 등) | 텍스트 선택 확장 | Normal에서는 Visual(`v`) 진입·확장, Insert에서는 Select 진입(타이핑 시 덮어쓰기, 일반 이동 시 선택 해제 후 Insert 유지) |
+
 ### 사용자 설정 커스터마이징 (`config.toml`)
 
 키 매핑 및 에디터 설정(기본 폰트 크기 `fontSize`, 범위 `8`~`36`, 기본값 `12`)을 TOML 파일로 커스터마이징할 수 있습니다. 사용자 설정에 지정한 단축키는 기본 단축키 위에 병합(override)됩니다.

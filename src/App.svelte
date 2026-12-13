@@ -57,7 +57,21 @@
     type VisualSelection,
     type NormalizedRange,
   } from './lib/mouse';
-  import { scrollEditorCursorIntoView } from './lib/scroll';
+  import {
+    scrollEditorCursorIntoView,
+    computeViewportVisibleLines,
+    measureCursorOffsetInPane,
+  } from './lib/scroll';
+  import {
+    isInsertMode,
+    isSelectMode,
+    isCmdlineMode,
+    isMacPlatform,
+    resolveNavigationKey,
+    buildNvimNavigationDispatch,
+    isCellSelected as isKeymapCellSelected,
+    type SelectionState,
+  } from './lib/keymap';
   import { createDefaultRegistry } from './lib/commands/defaults';
   import type { CommandDefinition, CommandContext } from './lib/commands';
   import CommandPalette from './components/CommandPalette.svelte';
@@ -86,6 +100,8 @@
     blocking: boolean;
     cmdline?: string;
     cmdpos?: number;
+    cmdpos_char?: number;
+    selection?: SelectionState | null;
     last_yank?: YankEvent | null;
     ex_command?: string | null;
     visual_anchor?: { row: number; col_char: number } | null;
@@ -241,13 +257,59 @@
   let preeditText = $state('');
   let imeInputEl: HTMLTextAreaElement | undefined = $state();
   let editorPaneEl: HTMLElement | undefined = $state();
+  let lastSyncedViewportLines = 0;
+  let pendingPageScrollOffset: number | null = null;
 
-  function scrollCursorIntoView() {
-    if (isMouseDragging) return;
-    scrollEditorCursorIntoView(editorPaneEl, nvimState.cursor_row, nvimState.lines.length);
+  function scrollCursorIntoView(preserveOffsetInPane?: number | null) {
+    if (isMouseDragging) {
+      pendingPageScrollOffset = null;
+      return;
+    }
+    const effectiveOffset =
+      preserveOffsetInPane !== undefined ? preserveOffsetInPane : pendingPageScrollOffset;
+    pendingPageScrollOffset = null;
+    scrollEditorCursorIntoView(
+      editorPaneEl,
+      nvimState.cursor_row,
+      nvimState.lines.length,
+      undefined,
+      effectiveOffset
+    );
     if (activeTab && editorPaneEl) {
       activeTab.scrollTop = editorPaneEl.scrollTop;
     }
+  }
+
+  async function syncViewportLinesDirect() {
+    if (!editorPaneEl || editorPaneEl.clientHeight <= 0) return;
+    const linesCount = computeViewportVisibleLines(editorPaneEl.clientHeight, currentFontSize);
+    if (linesCount === lastSyncedViewportLines) return;
+    lastSyncedViewportLines = linesCount;
+    try {
+      await invoke<number>('nvim_set_viewport_lines', { visibleLines: linesCount });
+    } catch {
+      // Ignore if backend session isn't ready
+    }
+  }
+
+  function syncViewportLines() {
+    return enqueueRpc(() => syncViewportLinesDirect());
+  }
+
+  function getModeBadgeClass(mode: string): string {
+    if (isInsertMode(mode)) return 'mode-i';
+    if (isSelectMode(mode)) return 'mode-s';
+    if (isVisualMode(mode)) return 'mode-v';
+    if (isCmdlineMode(mode)) return 'mode-c';
+    return 'mode-n';
+  }
+
+  function getModeBadgeLabel(mode: string): string {
+    if (isInsertMode(mode)) return msg.insertMode;
+    if (isSelectMode(mode)) return msg.selectMode;
+    if (isVisualMode(mode)) return msg.visualMode;
+    if (isCmdlineMode(mode)) return msg.commandMode;
+    return msg.normalMode;
   }
 
   function saveCurrentTabViewportState() {
@@ -290,10 +352,11 @@
     const chars = Array.from(lineText);
     const isActiveRow = rowIdx === nvimState.cursor_row;
     const cursorCol = nvimState.cursor_col_char;
-    const isInsert = nvimState.mode.startsWith('i');
+    const isBarCursor = isInsertMode(nvimState.mode) || isSelectMode(nvimState.mode);
+    const keymapSel = nvimState.selection;
+    const visualSel = activeVisualSelection;
     const modelChars: StyledChar[] | undefined =
       activeTab.viewMode === 'rendered' ? activeTab.mdModel[rowIdx]?.chars : undefined;
-    const sel = activeVisualSelection;
 
     const segments: RenderSegment[] = [];
 
@@ -341,18 +404,49 @@
         if (mc?.code) classes.push('code-run');
         if (mc?.href) classes.push('link-run');
         if (activeTab.mdModel[rowIdx]?.revealed) classes.push('raw-run');
-        if (isCellSelected(rowIdx, colIdx, chars.length, sel)) classes.push('visual-sel');
-        if (isCursor) classes.push(isInsert ? 'cursor-bar' : 'cursor-block');
+        if (keymapSel?.is_select) {
+          if (isKeymapCellSelected(keymapSel, rowIdx, colIdx, chars.length)) {
+            classes.push('selection-select-run');
+          }
+        } else if (visualSel) {
+          if (isCellSelected(rowIdx, colIdx, chars.length, visualSel)) {
+            classes.push('visual-sel');
+          }
+        } else if (isKeymapCellSelected(keymapSel, rowIdx, colIdx, chars.length)) {
+          classes.push('visual-sel');
+        }
+        if (isCursor) classes.push(isBarCursor ? 'cursor-bar' : 'cursor-block');
         pushSeg(chars[colIdx], classes.join(' '), colIdx, 1, false, false, mc?.href);
       } else if (isCursor) {
-        const classes: string[] = [isInsert ? 'cursor-bar' : 'cursor-block'];
-        if (isLineEmptySelected(rowIdx, chars.length, sel)) classes.push('visual-sel');
+        const classes: string[] = [isBarCursor ? 'cursor-bar' : 'cursor-block'];
+        if (keymapSel?.is_select) {
+          if (chars.length === 0 && isKeymapCellSelected(keymapSel, rowIdx, 0, 0)) {
+            classes.push('selection-select-run');
+          }
+        } else if (
+          visualSel
+            ? isLineEmptySelected(rowIdx, chars.length, visualSel)
+            : chars.length === 0 && isKeymapCellSelected(keymapSel, rowIdx, 0, 0)
+        ) {
+          classes.push('visual-sel');
+        }
         pushSeg('\u00A0', classes.join(' '), colIdx, 0, false, true);
       }
     }
 
     if (segments.length === 0) {
-      const cls = isLineEmptySelected(rowIdx, 0, sel) ? 'visual-sel' : '';
+      let cls = '';
+      if (keymapSel?.is_select) {
+        if (chars.length === 0 && isKeymapCellSelected(keymapSel, rowIdx, 0, 0)) {
+          cls = 'selection-select-run';
+        }
+      } else if (
+        visualSel
+          ? isLineEmptySelected(rowIdx, 0, visualSel)
+          : chars.length === 0 && isKeymapCellSelected(keymapSel, rowIdx, 0, 0)
+      ) {
+        cls = 'visual-sel';
+      }
       segments.push({
         text: '\u00A0',
         cls,
@@ -390,7 +484,7 @@
 
   async function syncFromNvimState(
     state: NvimState,
-    options?: { joinUndoOnReparse?: boolean }
+    options?: { joinUndoOnReparse?: boolean; preserveOffsetInPane?: number | null }
   ) {
     const prevRow = nvimState.cursor_row;
     const prevMode = nvimState.mode;
@@ -448,11 +542,12 @@
       scheduleDebouncedAutoSave(tab);
     }
 
+    pendingPageScrollOffset = options?.preserveOffsetInPane ?? null;
     nvimState = state;
     tab.cursorRow = state.cursor_row;
     tab.cursorCol = state.cursor_col_char;
     await tick();
-    scrollCursorIntoView();
+    scrollCursorIntoView(options?.preserveOffsetInPane);
 
     if (state.ex_command) {
       await executeExCommand(state.ex_command);
@@ -482,7 +577,7 @@
       imeInputEl.blur();
       imeInputEl.value = '';
       imeInputEl.focus({ preventScroll: true });
-      if (pending && nvimState.mode.startsWith('i')) {
+      if (pending && (isInsertMode(nvimState.mode) || isSelectMode(nvimState.mode))) {
         const st = await invoke<NvimState>('nvim_paste_text', { text: pending });
         await syncFromNvimState(st);
       }
@@ -631,7 +726,8 @@
     const text = rawText.replace(/\r\n?/g, '\n');
     if (!text) return;
 
-    const wasInsert = nvimState.mode.startsWith('i') || returnToInsertAfterVisual;
+    const wasInsert =
+      isInsertMode(nvimState.mode) || isSelectMode(nvimState.mode) || returnToInsertAfterVisual;
     const norm = activeVisualSelection
       ? normalizeVisualSelection(activeVisualSelection)
       : null;
@@ -857,11 +953,11 @@
   async function revealLineCommand() {
     const tab = tabs[activeTabIndex];
     if (tab.viewMode !== 'rendered') return;
-    if (nvimState.mode.startsWith('i')) {
+    if (isInsertMode(nvimState.mode)) {
       await toggleRevealLine();
       return;
     }
-    if (/^[vV\x16]/.test(nvimState.mode)) await sendNvimKeys('<Esc>');
+    if (isVisualMode(nvimState.mode) || isSelectMode(nvimState.mode)) await sendNvimKeys('<Esc>');
     if (!tabs[activeTabIndex].mdModel[nvimState.cursor_row]?.revealed) await toggleRevealLine();
     await sendNvimKeys('i');
   }
@@ -1152,7 +1248,7 @@
   }
 
   async function quitAllTabs(force = false, saveBeforeQuit = false, aborted = false) {
-    if (isComposing && preeditText && nvimState.mode.startsWith('i')) {
+    if (isComposing && preeditText && (isInsertMode(nvimState.mode) || isSelectMode(nvimState.mode))) {
       const pending = preeditText;
       isComposing = false;
       preeditText = '';
@@ -2147,8 +2243,10 @@
   }
 
   let pendingEnterAfterComposition = false;
+  let suppressedPreeditCommit: string | null = null;
 
   function handleCompositionStart() {
+    suppressedPreeditCommit = null;
     isComposing = true;
     preeditText = '';
   }
@@ -2164,7 +2262,17 @@
     pendingEnterAfterComposition = false;
     isComposing = false;
     preeditText = '';
-    if (committed && nvimState.mode.startsWith('i')) {
+    if (suppressedPreeditCommit !== null) {
+      const expected = suppressedPreeditCommit;
+      suppressedPreeditCommit = null;
+      if (committed === expected) {
+        if (shouldSendEnter) {
+          sendNvimKeys('<CR>');
+        }
+        return;
+      }
+    }
+    if (committed && (isInsertMode(nvimState.mode) || isSelectMode(nvimState.mode))) {
       sendNvimPaste(committed);
     }
     if (shouldSendEnter) {
@@ -2219,10 +2327,16 @@
         const pending = preeditText;
         isComposing = false;
         preeditText = '';
+        if (pending) {
+          suppressedPreeditCommit = pending;
+          setTimeout(() => {
+            if (suppressedPreeditCommit === pending) suppressedPreeditCommit = null;
+          }, 100);
+        }
         imeInputEl.blur();
         imeInputEl.value = '';
         imeInputEl.focus({ preventScroll: true });
-        if (pending && nvimState.mode.startsWith('i')) {
+        if (pending && (isInsertMode(nvimState.mode) || isSelectMode(nvimState.mode))) {
           sendNvimPaste(pending);
         }
       }
@@ -2236,8 +2350,57 @@
       return;
     }
 
+    // Navigation & selection keys (Home, End, PageUp, PageDown, Arrows, Ctrl/Opt/Cmd variants, Shift+Tab)
+    const nav = resolveNavigationKey(e, currentPlatform === 'macos' || isMacPlatform());
+    if (nav) {
+      e.preventDefault();
+      if (contextMenu) contextMenu = null;
+      lastClickPastLineEnd = false;
+      if (isVisualMode(nvimState.mode) && !nav.shift) {
+        returnToInsertAfterVisual = false;
+      }
+      pendingEnterAfterComposition = false;
+      let pendingCommit = '';
+      if (preeditText && imeInputEl) {
+        pendingCommit = preeditText;
+        isComposing = false;
+        preeditText = '';
+        suppressedPreeditCommit = pendingCommit;
+        setTimeout(() => {
+          if (suppressedPreeditCommit === pendingCommit) suppressedPreeditCommit = null;
+        }, 100);
+        imeInputEl.blur();
+        imeInputEl.value = '';
+        imeInputEl.focus({ preventScroll: true });
+      } else {
+        isComposing = false;
+      }
+
+      enqueueRpc(async () => {
+        if (pendingCommit && (isInsertMode(nvimState.mode) || isSelectMode(nvimState.mode))) {
+          const pasteSt = await invoke<NvimState>('nvim_paste_text', { text: pendingCommit });
+          await syncFromNvimState(pasteSt);
+        }
+        if (nav.isPageMove) {
+          await syncViewportLinesDirect();
+        }
+        const prevOffset = nav.isPageMove ? measureCursorOffsetInPane(editorPaneEl) : null;
+        const dispatch = buildNvimNavigationDispatch(nav, nvimState.mode);
+        if (dispatch.kind === 'selectCancelMove') {
+          const st = await invoke<NvimState>('nvim_select_cancel_and_move', {
+            action: dispatch.action,
+          });
+          await syncFromNvimState(st, { preserveOffsetInPane: prevOffset });
+        } else {
+          const st = await invoke<NvimState>('nvim_input', { keys: dispatch.keys });
+          await syncFromNvimState(st, { preserveOffsetInPane: prevOffset });
+        }
+      });
+      return;
+    }
+
     // In IBus-Hangul on WebKitGTK, Space or Enter when NOT actively composing Hangul
-    // can still report keyCode === 229. Never swallow Space/Enter/Backspace when preeditText is empty!
+    // can still report keyCode === 229. Never swallow Space/Enter/Backspace/Delete when preeditText is empty!
     if (!preeditText && (e.code === 'Space' || e.key === ' ')) {
       e.preventDefault();
       isComposing = false;
@@ -2262,6 +2425,17 @@
       lastClickPastLineEnd = false;
       if (isVisualMode(nvimState.mode)) returnToInsertAfterVisual = false;
       sendNvimKeys('<BS>');
+      return;
+    }
+
+    if (
+      !preeditText &&
+      (e.key === 'Delete' ||
+        ((e.key === 'Process' || e.key === 'Unidentified') && e.code === 'Delete'))
+    ) {
+      e.preventDefault();
+      isComposing = false;
+      sendNvimKeys('<Del>');
       return;
     }
 
@@ -2301,6 +2475,10 @@
       ArrowUp: '<Up>',
       ArrowDown: '<Down>',
       Delete: '<Del>',
+      Home: '<Home>',
+      End: '<End>',
+      PageUp: '<PageUp>',
+      PageDown: '<PageDown>',
     };
 
     if (specialMap[e.key]) {
@@ -2310,6 +2488,23 @@
 
     if (e.ctrlKey && e.code.startsWith('Key')) {
       const letter = e.code[3].toLowerCase();
+      const isNormalOrVisualPaging =
+        !isInsertMode(nvimState.mode) &&
+        !isSelectMode(nvimState.mode) &&
+        !isCmdlineMode(nvimState.mode) &&
+        (letter === 'f' || letter === 'b' || letter === 'd' || letter === 'u');
+      if (isNormalOrVisualPaging) {
+        const preserveCursorOffset = letter === 'f' || letter === 'b';
+        enqueueRpc(async () => {
+          await syncViewportLinesDirect();
+          const prevOffset = preserveCursorOffset
+            ? measureCursorOffsetInPane(editorPaneEl)
+            : null;
+          const st = await invoke<NvimState>('nvim_input', { keys: `<C-${letter}>` });
+          await syncFromNvimState(st, { preserveOffsetInPane: prevOffset });
+        });
+        return;
+      }
       sendNvimKeys(`<C-${letter}>`);
       return;
     }
@@ -2527,11 +2722,21 @@
       checkExternalFileChanges().catch(() => {});
     }, 1500);
 
+    let resizeObserver: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined' && editorPaneEl) {
+      resizeObserver = new ResizeObserver(() => {
+        syncViewportLines();
+      });
+      resizeObserver.observe(editorPaneEl);
+    }
+    syncViewportLines();
+
     appInitialized = true;
 
     return () => {
       stopDragSession();
       unlisten();
+      resizeObserver?.disconnect();
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('focus', onWindowFocus);
       window.removeEventListener('keydown', onWindowKeyDown, true);
@@ -2547,6 +2752,14 @@
       }
       autoSaveTimers.clear();
     };
+  });
+
+  // Sync Neovim viewport height whenever fontSize or view mode changes
+  $effect(() => {
+    if (!appInitialized) return;
+    void currentFontSize;
+    void activeTab.viewMode;
+    syncViewportLines();
   });
 
   // Keep cursor visible inside .editor-pane viewport whenever cursor/mode/view/composition changes
@@ -2755,25 +2968,13 @@
 
   <footer class="statusline">
     <div class="status-left">
-      <span
-        class="mode-badge {nvimState.mode.startsWith('i')
-          ? 'mode-i'
-          : nvimState.mode.startsWith('v') || nvimState.mode.startsWith('V') || nvimState.mode.startsWith('\x16')
-            ? 'mode-v'
-            : nvimState.mode === 'c'
-              ? 'mode-c'
-              : 'mode-n'}"
-      >
-        {nvimState.mode.startsWith('i')
-          ? msg.insertMode
-          : nvimState.mode.startsWith('v') || nvimState.mode.startsWith('V') || nvimState.mode.startsWith('\x16')
-            ? msg.visualMode
-            : nvimState.mode === 'c'
-              ? msg.commandMode
-              : msg.normalMode}
+      <span class="mode-badge {getModeBadgeClass(nvimState.mode)}">
+        {getModeBadgeLabel(nvimState.mode)}
       </span>
-      {#if nvimState.mode === 'c'}
-        <span class="cmdline-display">:{nvimState.cmdline || ''}</span>
+      {#if isCmdlineMode(nvimState.mode)}
+        {@const cmdChars = Array.from(nvimState.cmdline || '')}
+        {@const cmdCursor = Math.max(0, Math.min(cmdChars.length, nvimState.cmdpos_char ?? cmdChars.length))}
+        <span class="cmdline-display">:{cmdChars.slice(0, cmdCursor).join('')}<span class="cmdline-cursor"></span>{cmdChars.slice(cmdCursor).join('')}</span>
       {:else}
         <span class="cursor-pos">
           {msg.lineCol(nvimState.cursor_row + 1, nvimState.cursor_col_char + 1)}
@@ -3157,8 +3358,13 @@
     border-radius: 4px;
     font-size: 0.92em;
   }
-  .visual-sel {
+  .visual-sel,
+  .selection-run {
     background: var(--selection-bg);
+    border-radius: 2px;
+  }
+  .selection-select-run {
+    background: var(--selection-select-bg);
     border-radius: 2px;
   }
   .cursor-block {
@@ -3240,6 +3446,9 @@
   .mode-v {
     background: #9333ea;
   }
+  .mode-s {
+    background: #d97706;
+  }
   .mode-c {
     background: #059669;
   }
@@ -3250,6 +3459,15 @@
     padding: 2px 6px;
     border-radius: 4px;
     font-family: 'JetBrains Mono', 'D2Coding', monospace;
+    white-space: pre;
+  }
+  .cmdline-cursor {
+    display: inline-block;
+    width: 2px;
+    height: 1.1em;
+    background: #0f172a;
+    vertical-align: text-bottom;
+    margin: 0 0.5px;
   }
   .waiting-badge {
     color: #b91c1c;

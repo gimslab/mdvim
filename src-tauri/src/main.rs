@@ -22,6 +22,7 @@ struct NvimSession {
     last_cursor_row: usize,
     last_cursor_col_byte: usize,
     last_cursor_col_char: usize,
+    last_viewport_lines: usize,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -42,6 +43,17 @@ struct VisualAnchor {
     col_char: usize,
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+struct SelectionState {
+    kind: String, // "char" | "line" | "block"
+    is_select: bool,
+    start_row: usize,
+    start_col_char: usize,
+    end_row: usize,
+    end_col_char: usize,
+    inclusive: bool,
+}
+
 #[derive(Serialize, Clone)]
 struct NvimState {
     lines: Vec<String>,
@@ -52,6 +64,8 @@ struct NvimState {
     blocking: bool,
     cmdline: String,
     cmdpos: usize,
+    cmdpos_char: usize,
+    selection: Option<SelectionState>,
     last_yank: Option<YankEvent>,
     ex_command: Option<String>,
     visual_anchor: Option<VisualAnchor>,
@@ -220,13 +234,71 @@ impl NvimSession {
             last_cursor_row: 0,
             last_cursor_col_byte: 0,
             last_cursor_col_char: 0,
+            last_viewport_lines: 0,
         };
 
         session.call(
             "nvim_command",
             vec![Value::from(
-                "set noswapfile hidden encoding=utf-8 shortmess+=IsF cmdheight=5",
+                "set noswapfile hidden encoding=utf-8 shortmess+=IsF cmdheight=5 keymodel=startsel selectmode=key selection=inclusive scroll=0",
             )],
+        )?;
+        session.call(
+            "nvim_command",
+            vec![Value::from(
+                "autocmd ModeChanged * let &selection = (mode(1) =~# '^[iRsS]' || mode(1)[0] ==# nr2char(19)) ? 'exclusive' : 'inclusive'",
+            )],
+        )?;
+        session.call(
+            "nvim_command",
+            vec![Value::from(concat!(
+                "function! MdvimPageMove(dir) abort\n",
+                "  let l:step = max([1, winheight(0) - 2])\n",
+                "  let l:cur = line('.')\n",
+                "  let l:last = line('$')\n",
+                "  let l:target = a:dir > 0 ? min([l:last, l:cur + l:step]) : max([1, l:cur - l:step])\n",
+                "  call cursor(l:target, col('.'))\n",
+                "endfunction\n",
+                "function! MdvimPageMoveFromAnchor(dir) abort\n",
+                "  if mode(1) !~# '^[sS]' && mode(1)[0] !=# nr2char(19)\n",
+                "    return\n",
+                "  endif\n",
+                "  let l:step = max([1, winheight(0) - 2])\n",
+                "  let l:anchor = getpos('v')\n",
+                "  let l:r = l:anchor[1]\n",
+                "  let l:c = l:anchor[2]\n",
+                "  let l:last = line('$')\n",
+                "  let l:target = a:dir > 0 ? min([l:last, l:r + l:step]) : max([1, l:r - l:step])\n",
+                "  call cursor(l:target, l:c)\n",
+                "endfunction",
+            ))],
+        )?;
+        session.call(
+            "nvim_command",
+            vec![Value::from(concat!(
+                "if empty(maparg('<Tab>', 's')) | execute 'snoremap <silent> <Tab> <BS><Tab>' | endif\n",
+                "if empty(maparg('<Esc>', 's')) | execute 'snoremap <silent> <Esc> <C-\\><C-n>' | endif\n",
+                "if empty(maparg('<BS>', 'x')) | execute 'xnoremap <silent> <BS> d' | endif\n",
+                "if empty(maparg('<S-Tab>', 'i')) | execute 'inoremap <silent> <S-Tab> <C-d>' | endif\n",
+                "if empty(maparg('<S-Tab>', 'n')) | execute 'nnoremap <silent> <S-Tab> <<' | endif\n",
+                "if empty(maparg('<S-Tab>', 'x')) | execute 'xnoremap <silent> <S-Tab> <gv' | endif\n",
+                "if empty(maparg('<PageDown>', 'n')) | execute 'nnoremap <silent> <PageDown> <Cmd>call MdvimPageMove(1)<CR>' | endif\n",
+                "if empty(maparg('<PageUp>', 'n')) | execute 'nnoremap <silent> <PageUp> <Cmd>call MdvimPageMove(-1)<CR>' | endif\n",
+                "if empty(maparg('<PageDown>', 'i')) | execute 'inoremap <silent> <PageDown> <Cmd>call MdvimPageMove(1)<CR>' | endif\n",
+                "if empty(maparg('<PageUp>', 'i')) | execute 'inoremap <silent> <PageUp> <Cmd>call MdvimPageMove(-1)<CR>' | endif\n",
+                "if empty(maparg('<PageDown>', 'x')) | execute 'xnoremap <silent> <PageDown> <Cmd>call MdvimPageMove(1)<CR>' | endif\n",
+                "if empty(maparg('<PageUp>', 'x')) | execute 'xnoremap <silent> <PageUp> <Cmd>call MdvimPageMove(-1)<CR>' | endif\n",
+                "if empty(maparg('<PageDown>', 's')) | execute 'snoremap <silent> <PageDown> <Cmd>call MdvimPageMove(1)<CR>' | endif\n",
+                "if empty(maparg('<PageUp>', 's')) | execute 'snoremap <silent> <PageUp> <Cmd>call MdvimPageMove(-1)<CR>' | endif\n",
+                "if empty(maparg('<S-PageDown>', 's')) | execute 'snoremap <silent> <S-PageDown> <Cmd>call MdvimPageMove(1)<CR>' | endif\n",
+                "if empty(maparg('<S-PageUp>', 's')) | execute 'snoremap <silent> <S-PageUp> <Cmd>call MdvimPageMove(-1)<CR>' | endif\n",
+                "if empty(maparg('<PageDown>', 'o')) | execute 'onoremap <silent> <PageDown> <Cmd>call MdvimPageMove(1)<CR>' | endif\n",
+                "if empty(maparg('<PageUp>', 'o')) | execute 'onoremap <silent> <PageUp> <Cmd>call MdvimPageMove(-1)<CR>' | endif\n",
+                "if empty(maparg('<C-f>', 'n')) | execute 'nnoremap <silent> <C-f> <Cmd>call MdvimPageMove(1)<CR>' | endif\n",
+                "if empty(maparg('<C-b>', 'n')) | execute 'nnoremap <silent> <C-b> <Cmd>call MdvimPageMove(-1)<CR>' | endif\n",
+                "if empty(maparg('<C-f>', 'x')) | execute 'xnoremap <silent> <C-f> <Cmd>call MdvimPageMove(1)<CR>' | endif\n",
+                "if empty(maparg('<C-b>', 'x')) | execute 'xnoremap <silent> <C-b> <Cmd>call MdvimPageMove(-1)<CR>' | endif",
+            ))],
         )?;
         session.call(
             "nvim_command",
@@ -314,6 +386,202 @@ impl NvimSession {
         Ok(())
     }
 
+    fn set_viewport_lines(&mut self, visible_lines: usize) -> Result<usize, String> {
+        let clamped = visible_lines.clamp(4, 200);
+        if self.last_viewport_lines == clamped {
+            return Ok(clamped);
+        }
+        if let Ok(Value::Map(map)) = self.call("nvim_get_mode", vec![]) {
+            for (k, v) in map {
+                if k.as_str() == Some("blocking") && v.as_bool() == Some(true) {
+                    return Ok(self.last_viewport_lines);
+                }
+            }
+        }
+        let cmd = format!(
+            "let &lines = max([6, {} + &cmdheight + (&laststatus == 2 ? 1 : 0)]) | set scroll=0",
+            clamped
+        );
+        self.call("nvim_command", vec![Value::from(cmd)])?;
+        self.last_viewport_lines = clamped;
+        Ok(clamped)
+    }
+
+    fn enter_insert_at_byte_col(
+        &mut self,
+        lines: &[String],
+        row_1: usize,
+        byte_col: usize,
+    ) -> Result<(), String> {
+        let clamped_row = row_1.max(1).min(lines.len().max(1));
+        let line_len = lines.get(clamped_row - 1).map(|l| l.len()).unwrap_or(0);
+        if line_len == 0 || byte_col >= line_len {
+            let _ = self.call(
+                "nvim_win_set_cursor",
+                vec![
+                    Value::from(0),
+                    Value::Array(vec![Value::from(clamped_row as u64), Value::from(0u64)]),
+                ],
+            )?;
+            self.call("nvim_input", vec![Value::from("A")])?;
+        } else {
+            let mut safe_col = byte_col;
+            if let Some(line) = lines.get(clamped_row - 1) {
+                while safe_col > 0 && !line.is_char_boundary(safe_col) {
+                    safe_col -= 1;
+                }
+            }
+            let _ = self.call(
+                "nvim_win_set_cursor",
+                vec![
+                    Value::from(0),
+                    Value::Array(vec![
+                        Value::from(clamped_row as u64),
+                        Value::from(safe_col as u64),
+                    ]),
+                ],
+            )?;
+            self.call("nvim_input", vec![Value::from("i")])?;
+        }
+        Ok(())
+    }
+
+    fn select_cancel_and_move(&mut self, action: &str) -> Result<NvimState, String> {
+        let (mode, blocking) = self.get_mode_and_blocking()?;
+        if blocking {
+            return self.get_state();
+        }
+
+        let first = mode.as_bytes().first().copied().unwrap_or(b'n');
+        if !matches!(first, b's' | b'S' | 0x13) {
+            let is_insert_like = mode.starts_with('i') || mode.starts_with('R');
+            let keys = if is_insert_like {
+                match action {
+                    "left" => "<Left>",
+                    "right" => "<Right>",
+                    "up" => "<Up>",
+                    "down" => "<Down>",
+                    "lineStart" => "<Home>",
+                    "lineEnd" => "<End>",
+                    "pageUp" => "<PageUp>",
+                    "pageDown" => "<PageDown>",
+                    "docStart" => "<C-Home><Home>",
+                    "docEnd" => "<C-End><End>",
+                    "wordLeft" => "<C-Left>",
+                    "wordRight" => "<C-Right>",
+                    _ => "",
+                }
+            } else {
+                match action {
+                    "left" => "<Left>",
+                    "right" => "<Right>",
+                    "up" => "<Up>",
+                    "down" => "<Down>",
+                    "lineStart" => "<Home>",
+                    "lineEnd" => "<End>",
+                    "pageUp" => "<PageUp>",
+                    "pageDown" => "<PageDown>",
+                    "docStart" => "gg0",
+                    "docEnd" => "G$",
+                    "wordLeft" => "<C-Left>",
+                    "wordRight" => "<C-Right>",
+                    _ => "",
+                }
+            };
+            if !keys.is_empty() {
+                self.call("nvim_input", vec![Value::from(keys)])?;
+            }
+            return self.get_state();
+        }
+
+        let lines = self.get_lines()?;
+
+        let cursor_val = self.call("nvim_win_get_cursor", vec![Value::from(0)])?;
+        let mut cursor_row_1 = 1usize;
+        let mut cursor_byte_col = 0usize;
+        if let Value::Array(arr) = cursor_val {
+            if arr.len() >= 2 {
+                cursor_row_1 = (arr[0].as_u64().unwrap_or(1) as usize)
+                    .max(1)
+                    .min(lines.len().max(1));
+                let line_len = lines.get(cursor_row_1 - 1).map(|l| l.len()).unwrap_or(0);
+                cursor_byte_col = (arr[1].as_u64().unwrap_or(0) as usize).min(line_len);
+            }
+        }
+
+        let mut anchor_row_1 = cursor_row_1;
+        let mut anchor_byte_col = cursor_byte_col;
+        if let Ok(Value::Array(pos_arr)) =
+            self.call("nvim_eval", vec![Value::from("getpos('v')")])
+        {
+            if pos_arr.len() >= 3 {
+                anchor_row_1 = (pos_arr[1].as_u64().unwrap_or(cursor_row_1 as u64) as usize)
+                    .max(1)
+                    .min(lines.len().max(1));
+                let anchor_col_1 = pos_arr[2].as_u64().unwrap_or(1) as usize;
+                let anchor_len = lines.get(anchor_row_1 - 1).map(|l| l.len()).unwrap_or(0);
+                anchor_byte_col = anchor_col_1.saturating_sub(1).min(anchor_len);
+            }
+        }
+
+        let (start, end) = if first == b'S' {
+            let sr = anchor_row_1.min(cursor_row_1);
+            let er = anchor_row_1.max(cursor_row_1);
+            let end_len = lines.get(er - 1).map(|l| l.len()).unwrap_or(0);
+            ((sr, 0usize), (er, end_len))
+        } else if (anchor_row_1, anchor_byte_col) <= (cursor_row_1, cursor_byte_col) {
+            (
+                (anchor_row_1, anchor_byte_col),
+                (cursor_row_1, cursor_byte_col),
+            )
+        } else {
+            (
+                (cursor_row_1, cursor_byte_col),
+                (anchor_row_1, anchor_byte_col),
+            )
+        };
+
+        self.call("nvim_input", vec![Value::from("<C-\\><C-n>")])?;
+
+        match action {
+            "left" => self.enter_insert_at_byte_col(&lines, start.0, start.1)?,
+            "right" => self.enter_insert_at_byte_col(&lines, end.0, end.1)?,
+            "lineStart" => self.enter_insert_at_byte_col(&lines, cursor_row_1, 0)?,
+            "lineEnd" => self.enter_insert_at_byte_col(&lines, cursor_row_1, usize::MAX)?,
+            "docStart" => self.enter_insert_at_byte_col(&lines, 1, 0)?,
+            "docEnd" => self.enter_insert_at_byte_col(&lines, lines.len().max(1), usize::MAX)?,
+            "up" => {
+                self.enter_insert_at_byte_col(&lines, cursor_row_1, cursor_byte_col)?;
+                self.call("nvim_input", vec![Value::from("<Up>")])?;
+            }
+            "down" => {
+                self.enter_insert_at_byte_col(&lines, cursor_row_1, cursor_byte_col)?;
+                self.call("nvim_input", vec![Value::from("<Down>")])?;
+            }
+            "pageUp" => {
+                self.enter_insert_at_byte_col(&lines, cursor_row_1, cursor_byte_col)?;
+                self.call("nvim_input", vec![Value::from("<PageUp>")])?;
+            }
+            "pageDown" => {
+                self.enter_insert_at_byte_col(&lines, cursor_row_1, cursor_byte_col)?;
+                self.call("nvim_input", vec![Value::from("<PageDown>")])?;
+            }
+            "wordLeft" => {
+                self.enter_insert_at_byte_col(&lines, cursor_row_1, cursor_byte_col)?;
+                self.call("nvim_input", vec![Value::from("<C-Left>")])?;
+            }
+            "wordRight" => {
+                self.enter_insert_at_byte_col(&lines, cursor_row_1, cursor_byte_col)?;
+                self.call("nvim_input", vec![Value::from("<C-Right>")])?;
+            }
+            _ => {
+                self.enter_insert_at_byte_col(&lines, cursor_row_1, cursor_byte_col)?;
+            }
+        }
+
+        self.get_state()
+    }
+
     fn get_mode_and_blocking(&mut self) -> Result<(String, bool), String> {
         let mode_val = self.call("nvim_get_mode", vec![])?;
         let mut mode = "n".to_string();
@@ -362,6 +630,8 @@ impl NvimSession {
                 blocking: true,
                 cmdline: String::new(),
                 cmdpos: 0,
+                cmdpos_char: 0,
+                selection: None,
                 last_yank: None,
                 ex_command: None,
                 visual_anchor: None,
@@ -370,7 +640,8 @@ impl NvimSession {
 
         let mut cmdline = String::new();
         let mut cmdpos = 0usize;
-        if mode == "c" {
+        let mut cmdpos_char = 0usize;
+        if mode.starts_with('c') {
             if let Ok(val) = self.call(
                 "nvim_call_function",
                 vec![Value::from("getcmdline"), Value::Array(vec![])],
@@ -383,6 +654,7 @@ impl NvimSession {
             ) {
                 cmdpos = val.as_u64().unwrap_or(1) as usize;
             }
+            cmdpos_char = byte_col_to_char_col(&cmdline, cmdpos.saturating_sub(1));
         }
 
         let lines = self.get_lines()?;
@@ -432,6 +704,72 @@ impl NvimSession {
         self.last_cursor_row = cursor_row;
         self.last_cursor_col_byte = cursor_col_byte;
         self.last_cursor_col_char = cursor_col_char;
+
+        let first_mode_byte = mode.as_bytes().first().copied().unwrap_or(b'n');
+        let is_visual = matches!(first_mode_byte, b'v' | b'V' | 0x16);
+        let is_select = matches!(first_mode_byte, b's' | b'S' | 0x13);
+        let mut selection: Option<SelectionState> = None;
+        if is_visual || is_select {
+            if let Ok(Value::Array(arr)) = self.call(
+                "nvim_eval",
+                vec![Value::from("[getpos('v'), &selection]")],
+            ) {
+                if arr.len() >= 2 {
+                    let mut anchor_row_1 = cursor_row + 1;
+                    let mut anchor_col_1 = cursor_col_byte + 1;
+                    if let Value::Array(pos_arr) = &arr[0] {
+                        if pos_arr.len() >= 3 {
+                            anchor_row_1 = pos_arr[1]
+                                .as_u64()
+                                .unwrap_or((cursor_row + 1) as u64)
+                                as usize;
+                            anchor_col_1 = pos_arr[2]
+                                .as_u64()
+                                .unwrap_or((cursor_col_byte + 1) as u64)
+                                as usize;
+                        }
+                    }
+                    let sel_opt = arr[1].as_str().unwrap_or("inclusive");
+                    let inclusive = sel_opt != "exclusive";
+                    let kind = match first_mode_byte {
+                        b'V' | b'S' => "line",
+                        0x16 | 0x13 => "block",
+                        _ => "char",
+                    }
+                    .to_string();
+
+                    let anchor_row = anchor_row_1
+                        .saturating_sub(1)
+                        .min(lines.len().saturating_sub(1));
+                    let anchor_line = lines.get(anchor_row).map(|s| s.as_str()).unwrap_or("");
+                    let anchor_byte = anchor_col_1.saturating_sub(1);
+                    let anchor_col_char = byte_col_to_char_col(anchor_line, anchor_byte);
+
+                    let (start_row, start_col_char, end_row, end_col_char) = if kind == "block" {
+                        (
+                            anchor_row.min(cursor_row),
+                            anchor_col_char.min(cursor_col_char),
+                            anchor_row.max(cursor_row),
+                            anchor_col_char.max(cursor_col_char),
+                        )
+                    } else if (anchor_row, anchor_col_char) <= (cursor_row, cursor_col_char) {
+                        (anchor_row, anchor_col_char, cursor_row, cursor_col_char)
+                    } else {
+                        (cursor_row, cursor_col_char, anchor_row, anchor_col_char)
+                    };
+
+                    selection = Some(SelectionState {
+                        kind,
+                        is_select,
+                        start_row,
+                        start_col_char,
+                        end_row,
+                        end_col_char,
+                        inclusive,
+                    });
+                }
+            }
+        }
 
         // Check if ZZ / ZQ recorded an Ex command
         let mut ex_command: Option<String> = None;
@@ -521,6 +859,8 @@ impl NvimSession {
             blocking: false,
             cmdline,
             cmdpos,
+            cmdpos_char,
+            selection,
             last_yank,
             ex_command,
             visual_anchor,
@@ -547,8 +887,11 @@ impl NvimSession {
         if mode == "c" {
             let _ = self.call("nvim_input", vec![Value::from("<C-\\><C-n>")]);
             mode = self.get_mode_and_blocking()?.0;
-        } else if exit_visual && is_visual_mode(&mode) {
-            let _ = self.call("nvim_input", vec![Value::from("<Esc>")]);
+        } else if exit_visual
+            && (is_visual_mode(&mode) || matches!(mode.as_bytes().first(), Some(b's' | b'S' | 0x13)))
+        {
+            let exit_seq = if is_visual_mode(&mode) { "<Esc>" } else { "<C-\\><C-n>" };
+            let _ = self.call("nvim_input", vec![Value::from(exit_seq)]);
             mode = self.get_mode_and_blocking()?.0;
         }
 
@@ -695,7 +1038,17 @@ impl NvimSession {
         if blocking {
             return self.get_state();
         }
-        if mode.starts_with('i') || is_visual_mode(&mode) {
+        if matches!(mode.as_bytes().first(), Some(b's' | b'S' | 0x13)) {
+            let _ = self.call("nvim_input", vec![Value::from("<BS>")]);
+            let _ = self.call(
+                "nvim_paste",
+                vec![
+                    Value::from(text),
+                    Value::from(true),
+                    Value::from(-1i64),
+                ],
+            )?;
+        } else if mode.starts_with('i') || is_visual_mode(&mode) {
             let _ = self.call(
                 "nvim_paste",
                 vec![
@@ -844,6 +1197,18 @@ async fn nvim_paste_text(
     state: tauri::State<'_, AppState>,
 ) -> Result<NvimState, String> {
     let mut s = state.0.lock().map_err(|e| e.to_string())?;
+    if let Ok(Value::Map(map)) = s.call("nvim_get_mode", vec![]) {
+        let mut is_select = false;
+        for (k, v) in map {
+            if k.as_str() == Some("mode") {
+                let first = v.as_str().unwrap_or("").as_bytes().first().copied().unwrap_or(b'n');
+                is_select = matches!(first, b's' | b'S' | 0x13);
+            }
+        }
+        if is_select {
+            let _ = s.call("nvim_input", vec![Value::from("<BS>")]);
+        }
+    }
     // nvim_paste handles multi-line text cleanly across all modes without mangling newlines
     let _ = s.call(
         "nvim_paste",
@@ -973,6 +1338,24 @@ async fn nvim_paste_at_cursor(
 ) -> Result<NvimState, String> {
     let mut s = state.0.lock().map_err(|e| e.to_string())?;
     s.paste_at_cursor(&text, before_cursor)
+}
+
+#[tauri::command]
+async fn nvim_set_viewport_lines(
+    visible_lines: usize,
+    state: tauri::State<'_, AppState>,
+) -> Result<usize, String> {
+    let mut s = state.0.lock().map_err(|e| e.to_string())?;
+    s.set_viewport_lines(visible_lines)
+}
+
+#[tauri::command]
+async fn nvim_select_cancel_and_move(
+    action: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<NvimState, String> {
+    let mut s = state.0.lock().map_err(|e| e.to_string())?;
+    s.select_cancel_and_move(&action)
 }
 
 static NEXT_REQ_ID: AtomicU64 = AtomicU64::new(1);
@@ -2720,6 +3103,8 @@ fn main() {
             nvim_set_visual_selection,
             nvim_enter_insert_at,
             nvim_paste_at_cursor,
+            nvim_set_viewport_lines,
+            nvim_select_cancel_and_move,
             ctl_report_state,
             ctl_response,
             app_complete_wait_tab,
@@ -2897,6 +3282,355 @@ mod tests {
         assert_eq!(st_vline_paste.mode, "n");
         assert_eq!(st_vline_paste.lines, vec!["replaced"]);
         assert_eq!(st_vline_paste.cursor_col_char, 7);
+    }
+
+    fn new_session(lines: &[&str]) -> NvimSession {
+        let vec_lines = lines.iter().map(|s| s.to_string()).collect();
+        NvimSession::new(vec_lines).expect("nvim --embed should start in test")
+    }
+
+    fn set_cursor(sess: &mut NvimSession, row_0: usize, col_char: usize) -> NvimState {
+        let lines = sess.last_lines.clone();
+        let line = lines.get(row_0).map(|s| s.as_str()).unwrap_or("");
+        let byte_col: usize = line.chars().take(col_char).map(|c| c.len_utf8()).sum();
+        let _ = sess.call("nvim_input", vec![Value::from("<C-\\><C-n>")]).unwrap();
+        let _ = sess
+            .call(
+                "nvim_win_set_cursor",
+                vec![
+                    Value::from(0),
+                    Value::Array(vec![
+                        Value::from((row_0 + 1) as u64),
+                        Value::from(byte_col as u64),
+                    ]),
+                ],
+            )
+            .unwrap();
+        sess.get_state().unwrap()
+    }
+
+    fn send_keys(sess: &mut NvimSession, keys: &str) -> NvimState {
+        sess.call("nvim_input", vec![Value::from(keys)]).unwrap();
+        sess.get_state().unwrap()
+    }
+
+    fn paste_text(sess: &mut NvimSession, text: &str) -> NvimState {
+        if let Ok(Value::Map(map)) = sess.call("nvim_get_mode", vec![]) {
+            let mut is_select = false;
+            for (k, v) in map {
+                if k.as_str() == Some("mode") {
+                    let first = v.as_str().unwrap_or("").as_bytes().first().copied().unwrap_or(b'n');
+                    is_select = matches!(first, b's' | b'S' | 0x13);
+                }
+            }
+            if is_select {
+                let _ = sess.call("nvim_input", vec![Value::from("<BS>")]).unwrap();
+            }
+        }
+        let _ = sess
+            .call(
+                "nvim_paste",
+                vec![Value::from(text), Value::from(true), Value::from(-1i64)],
+            )
+            .unwrap();
+        sess.get_state().unwrap()
+    }
+
+    #[test]
+    fn test_home_end_and_word_nav_in_normal_and_insert_modes() {
+        let mut sess = new_session(&["    hello world", "second 가나다", "third line"]);
+
+        // Normal mode Home moves to col 0 (even on indented line), End moves to last char
+        set_cursor(&mut sess, 0, 7);
+        let st = send_keys(&mut sess, "<Home>");
+        assert_eq!(st.mode, "n");
+        assert_eq!((st.cursor_row, st.cursor_col_char), (0, 0));
+
+        let st = send_keys(&mut sess, "<End>");
+        assert_eq!(st.mode, "n");
+        assert_eq!((st.cursor_row, st.cursor_col_char), (0, 14));
+
+        // Normal word nav and doc jump
+        let st = send_keys(&mut sess, "<C-Left>");
+        assert_eq!((st.cursor_row, st.cursor_col_char), (0, 10));
+        let st = send_keys(&mut sess, "<Home><C-Right>");
+        assert_eq!((st.cursor_row, st.cursor_col_char), (0, 4));
+        let st = send_keys(&mut sess, "<C-Right>");
+        assert_eq!((st.cursor_row, st.cursor_col_char), (0, 10));
+        let st = send_keys(&mut sess, "G$");
+        assert_eq!((st.cursor_row, st.cursor_col_char), (2, 9));
+        let st = send_keys(&mut sess, "gg0");
+        assert_eq!((st.cursor_row, st.cursor_col_char), (0, 0));
+
+        // Insert mode Home/End stay in Insert mode and End goes past EOL
+        set_cursor(&mut sess, 1, 3);
+        let st = send_keys(&mut sess, "i<Home>");
+        assert_eq!(st.mode, "i");
+        assert_eq!((st.cursor_row, st.cursor_col_char), (1, 0));
+
+        let st = send_keys(&mut sess, "<End>");
+        assert_eq!(st.mode, "i");
+        assert_eq!((st.cursor_row, st.cursor_col_char), (1, 10)); // "second 가나다" has 10 chars
+
+        // Insert word nav & doc jump keep Insert mode
+        let st = send_keys(&mut sess, "<C-Left>");
+        assert_eq!(st.mode, "i");
+        assert_eq!((st.cursor_row, st.cursor_col_char), (1, 7));
+
+        let st = send_keys(&mut sess, "<C-Home><Home>");
+        assert_eq!(st.mode, "i");
+        assert_eq!((st.cursor_row, st.cursor_col_char), (0, 0));
+
+        let st = send_keys(&mut sess, "<C-End><End>");
+        assert_eq!(st.mode, "i");
+        assert_eq!((st.cursor_row, st.cursor_col_char), (2, 10)); // past-EOL of "third line"
+    }
+
+    #[test]
+    fn test_shift_tab_and_operator_pending() {
+        let mut sess = new_session(&["        indented", "alpha beta gamma"]);
+
+        // Insert Shift+Tab unindents
+        set_cursor(&mut sess, 0, 8);
+        let st = send_keys(&mut sess, "i<S-Tab>");
+        assert_eq!(st.mode, "i");
+        assert_eq!(st.lines[0], "indented");
+
+        // Operator-pending d<End> and d<Home>
+        set_cursor(&mut sess, 1, 6); // 'beta gamma'
+        let st = send_keys(&mut sess, "d<End>");
+        assert_eq!(st.mode, "n");
+        assert_eq!(st.lines[1], "alpha ");
+
+        set_cursor(&mut sess, 1, 3);
+        let st = send_keys(&mut sess, "d<Home>");
+        assert_eq!(st.mode, "n");
+        assert_eq!(st.lines[1], "ha ");
+    }
+
+    #[test]
+    fn test_normal_shift_selection_visual_mode_and_rich_actions() {
+        let mut sess = new_session(&["hello world", "second line"]);
+
+        // Normal Shift+Right -> Visual mode, inclusive=true
+        set_cursor(&mut sess, 0, 0);
+        let st = send_keys(&mut sess, "v<Right><Right>");
+        assert_eq!(st.mode, "v");
+        let sel = st.selection.expect("visual selection expected");
+        assert_eq!(sel.kind, "char");
+        assert!(!sel.is_select);
+        assert!(sel.inclusive);
+        assert_eq!((sel.start_row, sel.start_col_char), (0, 0));
+        assert_eq!((sel.end_row, sel.end_col_char), (0, 2));
+
+        // Plain <End> in Visual mode must EXTEND selection, never cancel it
+        let st = send_keys(&mut sess, "<End>");
+        assert_eq!(st.mode, "v");
+        let sel = st.selection.expect("visual selection still active");
+        assert_eq!((sel.start_row, sel.start_col_char), (0, 0));
+        assert_eq!((sel.end_row, sel.end_col_char), (0, 11));
+
+        // Visual <Home> keeps Visual mode active
+        let st = send_keys(&mut sess, "<Home>");
+        assert_eq!(st.mode, "v");
+        let st = send_keys(&mut sess, "v"); // exit back to normal to reset test cleanly
+        assert_eq!(st.mode, "n");
+
+        set_cursor(&mut sess, 0, 0);
+        let st = send_keys(&mut sess, "v<Right><Right><Right><Right>d");
+        assert_eq!(st.mode, "n");
+        assert_eq!(st.lines[0], " world");
+        assert!(st.last_yank.is_some());
+
+        // Visual <BS>
+        set_cursor(&mut sess, 1, 0);
+        let st = send_keys(&mut sess, "v<Right><BS>");
+        assert_eq!(st.mode, "n");
+        assert_eq!(st.lines[1], "cond line");
+    }
+
+    #[test]
+    fn test_insert_shift_selection_select_mode_and_edit_cancel() {
+        let mut sess = new_session(&["가나다라마", "second line", "third line"]);
+
+        // Insert Shift+Left from past-EOL on Korean line
+        set_cursor(&mut sess, 0, 5);
+        let st = send_keys(&mut sess, "A<S-Left>");
+        assert_eq!(st.mode, "s");
+        let sel = st.selection.clone().expect("select mode selection");
+        assert!(sel.is_select);
+        assert!(!sel.inclusive);
+        assert_eq!((sel.start_row, sel.start_col_char), (0, 4));
+        assert_eq!((sel.end_row, sel.end_col_char), (0, 5));
+
+        // Plain left cancels selection and lands at start (col 4) in Insert mode
+        let st = sess.select_cancel_and_move("left").unwrap();
+        assert_eq!(st.mode, "i");
+        assert!(st.selection.is_none());
+        assert_eq!((st.cursor_row, st.cursor_col_char), (0, 4));
+
+        // Insert Shift+Home from EOL selects entire Korean line, then typing ASCII replaces it and stays 'i'
+        let st = send_keys(&mut sess, "<End><S-Home>");
+        assert_eq!(st.mode, "s");
+        let sel = st.selection.clone().expect("select entire line");
+        assert_eq!((sel.start_col_char, sel.end_col_char), (0, 5));
+
+        let st = send_keys(&mut sess, "abc");
+        assert_eq!(st.mode, "i");
+        assert_eq!(st.lines[0], "abc");
+
+        // Insert Shift+End selects from col 0 to EOL, then Hangul paste replaces and stays 'i'
+        let st = send_keys(&mut sess, "<Home><S-End>");
+        assert_eq!(st.mode, "s");
+        let st = paste_text(&mut sess, "한글");
+        assert_eq!(st.mode, "i");
+        assert_eq!(st.lines[0], "한글");
+        assert_eq!(st.lines[1], "second line");
+
+        // Select right-cancel from forward selection lands at end (past-EOL)
+        let st = send_keys(&mut sess, "<Home><S-End>");
+        assert_eq!(st.mode, "s");
+        let st = sess.select_cancel_and_move("right").unwrap();
+        assert_eq!(st.mode, "i");
+        assert_eq!((st.cursor_row, st.cursor_col_char), (0, 2));
+
+        // Select + <BS> deletes selection and keeps Insert mode
+        let st = send_keys(&mut sess, "<S-Home><BS>");
+        assert_eq!(st.mode, "i");
+        assert_eq!(st.lines[0], "");
+
+        // Select + <Del> deletes selection and keeps Insert mode
+        set_cursor(&mut sess, 1, 0);
+        let st = send_keys(&mut sess, "i<S-End><Del>");
+        assert_eq!(st.mode, "i");
+        assert_eq!(st.lines[1], "");
+
+        // Multi-line Select via <C-S-Home><S-Home> and <C-S-End><S-End>
+        set_cursor(&mut sess, 2, 5);
+        let st = send_keys(&mut sess, "i<C-S-Home><S-Home>");
+        assert_eq!(st.mode, "s");
+        let sel = st.selection.clone().expect("docStart select");
+        assert_eq!((sel.start_row, sel.start_col_char), (0, 0));
+        assert_eq!((sel.end_row, sel.end_col_char), (2, 5));
+
+        let st = sess.select_cancel_and_move("docStart").unwrap();
+        assert_eq!(st.mode, "i");
+        assert_eq!((st.cursor_row, st.cursor_col_char), (0, 0));
+
+        let st = send_keys(&mut sess, "<C-S-End><S-End>");
+        assert_eq!(st.mode, "s");
+        let sel = st.selection.clone().expect("docEnd select");
+        assert_eq!((sel.start_row, sel.start_col_char), (0, 0));
+        assert_eq!((sel.end_row, sel.end_col_char), (2, 10));
+
+        // Esc exits Select mode to Normal mode and restores inclusive selection
+        let st = send_keys(&mut sess, "<Esc>");
+        assert_eq!(st.mode, "n");
+        assert!(st.selection.is_none());
+        let sel_opt = sess.call("nvim_eval", vec![Value::from("&selection")]).unwrap();
+        assert_eq!(sel_opt.as_str(), Some("inclusive"));
+
+        // Direct Insert -> <S-Right> -> <Esc> also exits cleanly to Normal mode
+        set_cursor(&mut sess, 2, 0);
+        let st = send_keys(&mut sess, "i<S-Right>");
+        assert_eq!(st.mode, "s");
+        let st = send_keys(&mut sess, "<Esc>");
+        assert_eq!(st.mode, "n");
+        let sel_opt = sess.call("nvim_eval", vec![Value::from("&selection")]).unwrap();
+        assert_eq!(sel_opt.as_str(), Some("inclusive"));
+
+        // Insert Shift+PageDown then Shift+PageUp selects down and back in Select mode
+        set_cursor(&mut sess, 0, 0);
+        let st = send_keys(&mut sess, "i<S-Down><Cmd>call MdvimPageMoveFromAnchor(1)<CR>");
+        assert_eq!(st.mode, "s");
+        assert_eq!(st.cursor_row, 2);
+        let st = send_keys(&mut sess, "<S-PageUp>");
+        assert_eq!(st.mode, "s");
+        assert_eq!(st.cursor_row, 0);
+    }
+
+    #[test]
+    fn test_viewport_lines_sync_changes_page_jumps() {
+        let lines: Vec<String> = (0..80).map(|i| format!("line {}", i)).collect();
+        let mut sess = NvimSession::new(lines).unwrap();
+
+        sess.set_viewport_lines(10).unwrap();
+        set_cursor(&mut sess, 0, 0);
+        let st_small = send_keys(&mut sess, "<PageDown>");
+        let jump_small = st_small.cursor_row;
+        assert_eq!(jump_small, 8);
+        let st_small_up = send_keys(&mut sess, "<PageUp>");
+        assert_eq!(st_small_up.cursor_row, 0);
+
+        sess.set_viewport_lines(28).unwrap();
+        set_cursor(&mut sess, 0, 0);
+        let st_large = send_keys(&mut sess, "<PageDown>");
+        let jump_large = st_large.cursor_row;
+        assert_eq!(jump_large, 26);
+        assert!(jump_large > jump_small * 2);
+
+        let st_back_pg = send_keys(&mut sess, "<PageUp>");
+        assert_eq!(st_back_pg.cursor_row, 0);
+
+        // Ctrl+F / Ctrl+B / Ctrl+D / Ctrl+U also follow synced viewport symmetrically
+        let st_fwd = send_keys(&mut sess, "<C-f>");
+        assert_eq!(st_fwd.cursor_row, 26);
+        let st_back = send_keys(&mut sess, "<C-b>");
+        assert_eq!(st_back.cursor_row, 0);
+        let st_half = send_keys(&mut sess, "<C-d>");
+        assert!((12..=15).contains(&st_half.cursor_row));
+        let st_half_up = send_keys(&mut sess, "<C-u>");
+        assert_eq!(st_half_up.cursor_row, 0);
+
+        // Insert mode PageDown / PageUp preserves Insert mode
+        set_cursor(&mut sess, 0, 0);
+        let st_ins = send_keys(&mut sess, "i<PageDown>");
+        assert_eq!(st_ins.mode, "i");
+        assert_eq!(st_ins.cursor_row, jump_large);
+        let st_ins_up = send_keys(&mut sess, "<PageUp>");
+        assert_eq!(st_ins_up.mode, "i");
+        assert_eq!(st_ins_up.cursor_row, 0);
+
+        // Operator-pending d<PageDown> deletes one page of lines cleanly
+        set_cursor(&mut sess, 0, 0);
+        let st_op = send_keys(&mut sess, "d<PageDown>");
+        assert_eq!(st_op.mode, "n");
+        assert_eq!(st_op.lines.len(), 80 - jump_large);
+        assert_eq!(st_op.lines[0], "line 26");
+    }
+
+    #[test]
+    fn test_cmdline_home_end_and_set_buffer_preserves_insert() {
+        let mut sess = new_session(&["first", "second"]);
+
+        let st = send_keys(&mut sess, ":echo '한글'");
+        assert_eq!(st.mode, "c");
+        assert_eq!(st.cmdpos_char, 9);
+
+        let st = send_keys(&mut sess, "<Home>");
+        assert_eq!(st.mode, "c");
+        assert_eq!(st.cmdpos_char, 0);
+
+        let st = send_keys(&mut sess, "<End>");
+        assert_eq!(st.mode, "c");
+        assert_eq!(st.cmdpos_char, 9);
+
+        let _ = send_keys(&mut sess, "<Esc>");
+
+        // Updating buffer lines while in Insert mode keeps Insert mode intact
+        set_cursor(&mut sess, 1, 0);
+        let st = send_keys(&mut sess, "i");
+        assert_eq!(st.mode, "i");
+        sess.set_lines(&["UPDATED".to_string(), "second".to_string()]).unwrap();
+        let _ = sess
+            .call(
+                "nvim_win_set_cursor",
+                vec![Value::from(0), Value::Array(vec![Value::from(2u64), Value::from(3u64)])],
+            )
+            .unwrap();
+        let st = sess.get_state().unwrap();
+        assert_eq!(st.mode, "i");
+        assert_eq!((st.cursor_row, st.cursor_col_char), (1, 3));
     }
 }
 
