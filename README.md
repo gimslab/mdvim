@@ -34,7 +34,7 @@
 - **Rich Yank & Paste**: 렌더링 뷰에서 복사(`yy`, `yw`) 및 잘라내기(`dd`, `dw`), 붙여넣기(`p`) 시 인라인 서식(`**굵게**`, `*기울임*`, `~~취소선~~`, 코드 등)과 블록 서식이 유지됩니다.
 - **완벽한 한글 IME 지원**: WebKitGTK / macOS / Windows 환경에서 한글 조합 도중 인라인 Preedit 표시 및 `Esc` 입력 시 깔끔한 조합 확정/Normal 모드 복귀를 보장합니다.
 - **멀티 탭, 자동 저장 & 외부 파일 변경 감지**:
-  - 탭 기반 문서 편집(`Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`), 탭별 커서·스크롤 위치 보존, 커서 이동 시 뷰포트 자동 스크롤(`scrolloff` 여백 지원), 디바운스(1.5초) / 포커스 이탈(`blur`) / 주기적(30초) 무중단 자동 저장 기능을 제공합니다.
+  - 탭 기반 문서 편집(`Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`/`Ctrl+PageDown`, `Ctrl+Shift+Tab`/`Ctrl+PageUp`), 탭별 독립 Neovim 버퍼·undo 히스토리(초기 로드/리로드 시 undo 초기화), 스크롤바를 숨긴 단일 줄 탭 바·활성 탭 자동 스크롤, 탭별 커서·스크롤 위치 보존, 커서 이동 시 뷰포트 자동 스크롤(`scrolloff` 여백 지원), 디바운스(1.5초) / 포커스 이탈(`blur`) / 주기적(30초) 무중단 자동 저장 기능을 제공합니다.
   - 미저장 새 문서(`untitled.md`)는 앱을 실행한 작업 디렉토리(CWD)에 기본 저장되며, 동일 파일명이 존재하면 `untitled-1.md`, `untitled-2.md` 순으로 자동 생성됩니다.
   - 외부 에디터나 AI 도구가 파일을 수정하면 실시간으로 감지하여 자동 리로드하거나 충돌 해결 배너를 표시합니다.
   - 최근 열거나 저장한 파일 목록(`~/.config/mdvim/recent.json`)을 기록하여 커맨드 팔레트(`Ctrl+Shift+P`)에서 즉시 다시 열 수 있습니다.
@@ -161,6 +161,9 @@ npm install
 
 ```bash
 npm run tauri dev
+# 또는 헬퍼 스크립트 사용 (파일 인자 전달 가능)
+./scripts/dev.sh
+./scripts/dev.sh README.md
 ```
 
 > **참고**: 최초 실행 시 Rust 크레이트 컴파일로 인해 몇 분 정도 소요될 수 있습니다.
@@ -246,8 +249,8 @@ macOS에서는 `.app` 번들 또는 `.dmg` 이미지를 생성할 수 있습니�
 | `Ctrl + T` | 항상 (`always`) | **새 탭**: 새 문서 열기 (`untitled.md`, 중복 시 `untitled-N.md`) |
 | `Ctrl + W` | 항상 (`always`) | **탭 닫기**: 현재 활성 탭 닫기 |
 | `Ctrl + Q` / `Cmd + Q` / `Alt + F4` | 항상 (`always`) | **앱 종료**: 열린 변경사항을 자동 저장하고 `mdvim` 애플리케이션 종료 |
-| `Ctrl + Tab` | 항상 (`always`) | 다음 탭으로 이동 |
-| `Ctrl + Shift + Tab` | 항상 (`always`) | 이전 탭으로 이동 |
+| `Ctrl + Tab` / `Ctrl + PageDown` | 항상 (`always`) | 다음 탭으로 이동 |
+| `Ctrl + Shift + Tab` / `Ctrl + PageUp` | 항상 (`always`) | 이전 탭으로 이동 |
 | `Ctrl + O` | 항상 (`always`) | 파일 열기 (시스템 네이티브 다이얼로그) |
 | `Ctrl + S` | 항상 (`always`) | 현재 파일 저장 |
 | `Ctrl + Shift + S` | 항상 (`always`) | 다른 이름으로 저장 |

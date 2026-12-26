@@ -67,7 +67,7 @@
 
 ### 2.5 파일 입출력, 탭 관리 & Vim Ex 명령줄
 - [x] **멀티 탭(Multi-tab) 관리 및 앱 종료 단축키**:
-  - [x] 새 탭(`Ctrl+T`), 탭 전환(`Ctrl+Tab`/`Ctrl+Shift+Tab`), 탭 닫기(`Ctrl+W`), 탭별 독립 상태 유지
+  - [x] 새 탭(`Ctrl+T`), 탭 전환(`Ctrl+Tab`/`Ctrl+PageDown`, `Ctrl+Shift+Tab`/`Ctrl+PageUp`), 탭 닫기(`Ctrl+W`), 탭별 독립 Neovim 버퍼·undo 히스토리(`nvim_switch_tab`/`nvim_close_tab`, 초기 로드·리로드 시 undo 초기화), 스크롤바 숨김 및 활성 탭 자동 가로 스크롤·휠 스크롤
   - [x] 각 OS별 애플리케이션 종료 단축키(`Cmd+Q`, `Ctrl+Q`, `Alt+F4` → `app.quit`) 및 창 닫기 이벤트 시 미저장 탭 자동 저장 후 일관된 앱 종료 처리
 - [x] **네이티브 파일 열기 / 저장 / 다른 이름으로 저장**:
   - [x] `Ctrl+O` (`file.open`), `Ctrl+S` (`file.save`), `Ctrl+Shift+S` (`file.saveAs`)
@@ -109,7 +109,7 @@
 ## 3. 진행 중 / 보완 필요 항목 (In Progress)
 
 - [-] **통합 Undo / Redo 히스토리 고도화 (`u` / `Ctrl+R`)**
-  - 현재 단일 뷰 내 Undo/Redo는 동작하나, 렌더링 뷰 ↔ 코드 뷰를 반복 전환할 때도 Undo 트리가 끊기지 않도록 트랜잭션 동기화 정교화 필요
+  - 탭별 독립 Neovim 버퍼 및 초기 로드·외부 리로드 시 undo 초기화는 완료되었으며, 렌더링 뷰 ↔ 코드 뷰 전환 간 Undo 트리가 끊기지 않도록 트랜잭션 동기화 정교화 필요
 
 ---
 
@@ -152,6 +152,7 @@
 
 | 날짜 | 주요 변경 내용 | 관련 커밋 |
 |---|---|---|
+| 2026-12-26 | 탭별 독립 Neovim 버퍼 및 초기 로드/리로드 시 undo 초기화(`u` 입력 시 내용 삭제 방지), 탭 바 스크롤바 숨김·활성 탭 자동 스크롤·휠 가로 스크롤, `Ctrl+PageDown`/`Ctrl+PageUp` 탭 전환 단축키, `scripts/dev.sh` 추가 | `d1d4e30` |
 | 2026-12-26 | 앱 최초 실행 시 빈 문서 시작, 상단 툴바 버튼 기본 숨김(`showToolbar = false`, `view.toggleToolbar`), 다중 탭 한 줄 고정(말줄임·가로 스크롤) 구현 | `ccfe06c` |
 | 2026-12-13 | Navi(Normal/Visual) / Edit(Insert/Select) 공통 기본 네비게이션(`Home`, `End`, `PageUp`, `PageDown`, `Ctrl+Home/End`, 단어 이동, macOS `Cmd`/`Opt`, `Shift+Tab`), `Shift+이동키` 텍스트 선택 및 하이라이트, 뷰포트 동기화 페이징, IME/명령줄/팔레트/설정 연동 구현 | — |
 | 2026-12-13 | 마우스 조작(클릭/드래그/더블·트리플클릭/`Shift+클릭`/경계 자동 스크롤), Visual 선택 하이라이트 렌더링, 우클릭 컨텍스트 메뉴, 가운데 버튼(`PRIMARY`) 붙여넣기, `arboard` OS 클립보드 및 플랫폼별 단축키 구현 | — |

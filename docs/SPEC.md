@@ -134,7 +134,7 @@ flowchart LR
 ### 5.3 커맨드 기반 단축키 라우팅 규칙
 - 모든 액션은 고유 커맨드 ID로 정의되며, 어떤 단축키를 어느 모드(`normal`, `insert`, `visual`, `always`)에서 어떤 커맨드(또는 Neovim 자체 키)로 실행할지 **설정 파일(`config.toml`)에서 사용자가 자유롭게 커스터마이징 가능**해야 합니다.
 - **기본값**:
-  - **`always` (전역)**: `Ctrl+Shift+P` (커맨드 팔레트 열기), `Ctrl+E` (뷰 모드 토글), `Ctrl+=` / `Ctrl++` / `Ctrl+NumpadAdd` (폰트 크기 확대 `+1px`, `view.fontSizeIncrease`), `Ctrl+-` / `Ctrl+NumpadSubtract` (폰트 크기 축소 `-1px`, `view.fontSizeDecrease`), `Ctrl+0` / `Ctrl+Numpad0` (폰트 크기 초기화, `view.fontSizeReset`), `Ctrl+S` (파일 저장), `Ctrl+M` (현재 줄 원본 보기, `edit.revealLine`), `Ctrl+Q` / `Cmd+Q` / `Alt+F4` (앱 종료, `app.quit`). `Ctrl+K`는 Vim의 디그래프 입력과 충돌하므로 사용하지 않습니다.
+  - **`always` (전역)**: `Ctrl+Shift+P` (커맨드 팔레트 열기), `Ctrl+E` (뷰 모드 토글), `Ctrl+Tab`/`Ctrl+PageDown` (다음 탭, `tab.next`), `Ctrl+Shift+Tab`/`Ctrl+PageUp` (이전 탭, `tab.prev`), `Ctrl+=` / `Ctrl++` / `Ctrl+NumpadAdd` (폰트 크기 확대 `+1px`, `view.fontSizeIncrease`), `Ctrl+-` / `Ctrl+NumpadSubtract` (폰트 크기 축소 `-1px`, `view.fontSizeDecrease`), `Ctrl+0` / `Ctrl+Numpad0` (폰트 크기 초기화, `view.fontSizeReset`), `Ctrl+S` (파일 저장), `Ctrl+M` (현재 줄 원본 보기, `edit.revealLine`), `Ctrl+Q` / `Cmd+Q` / `Alt+F4` (앱 종료, `app.quit`). `Ctrl+K`는 Vim의 디그래프 입력과 충돌하므로 사용하지 않습니다.
   - **`normal` 모드**: `Ctrl+B`(페이지 위), `Ctrl+F`(페이지 아래), `Ctrl+R`(Redo), `Ctrl+V`(Visual Block), `Ctrl+C`/`Ctrl+X`/`Ctrl+A` 등 표준 Vim 키를 Neovim에 우선 전달합니다.
   - **`insert` 모드**: `Ctrl+B`(`format.toggleBold`), `Ctrl+I`(`format.toggleItalic`), `Ctrl+D`(`format.toggleStrikethrough`) 등을 서식 커맨드로 동작시킵니다.
   - **OS 클립보드 단축키 (플랫폼·모드 친화적)**:
@@ -172,7 +172,7 @@ Vim 표준 모션(`hjkl`, `0`, `^`, `$`, `gg`, `G`, `Ctrl+F/B/D/U` 등)과 별�
 
 ### 6.1 UI 레이아웃 및 뷰포트 스크롤
 - **상단 바**: 열려 있는 여러 파일을 전환하는 **탭 바(Tab Bar)** + 우측 툴바 버튼(열기/저장/뷰 모드/MD 원본 확인/언어/커맨드 팔레트).
-  - **단일 줄 탭 바**: 여러 탭이 열리거나 창 너비가 좁아져도 탭이 두 줄로 줄바꿈되지 않고 한 줄을 유지하며, 긴 파일명은 말줄임(`title` 툴팁으로 전체 경로 표시) 및 가로 스크롤로 탐색합니다.
+  - **단일 줄 탭 바**: 여러 탭이 열리거나 창 너비가 좁아져도 탭이 두 줄로 줄바꿈되지 않고 한 줄을 유지하며, 긴 파일명은 말줄임(`title` 툴팁으로 전체 경로 표시)으로 처리합니다. 하단 가로 스크롤바는 숨김(`scrollbar-width: none` + WebKit 폴백) 처리하고, 탭 바 위 마우스 휠 가로 스크롤 및 탭 전환·추가·닫기·제목 변경·리사이즈 시 활성 탭 자동 가로 스크롤을 지원합니다.
   - **상단 툴바 기본 숨김**: 우측 툴바 버튼 그룹은 기본적으로 숨김 상태(`config.toml`의 `showToolbar = false` 기본값)로 깔끔한 편집 공간을 제공하며, 커맨드 팔레트 `view.toggleToolbar` 또는 `config.toml`로 토글할 수 있습니다.
 - **중앙 패인**: 단일 패인 에디터 영역 (분할 화면 없음) + 오버레이 모달 형태의 **커맨드 팔레트(Command Palette)**.
   - **초기 빈 문서**: CLI 파일 인자 없이 앱을 실행하면 안내 문구 없이 비어 있는 새 문서(`untitled.md` / `untitled-N.md`)로 시작합니다.
@@ -194,7 +194,7 @@ Vim 표준 모션(`hjkl`, `0`, `^`, `$`, `gg`, `G`, `Ctrl+F/B/D/U` 등)과 별�
   - **자동 줄바꿈(Wrapped Line) 및 가변 줄 높이 대응**: 제목(`h1`~`h3`)의 크기 차이와 긴 문장의 자동 줄바꿈(`pre-wrap`)을 정확히 반영하기 위해, 단순 행 번호 계산이 아닌 **실제 렌더링된 커서 DOM 요소(`.cursor-block`, `.cursor-bar`, 또는 폴백으로 `.line.active-line`)의 `getBoundingClientRect()` 좌표**를 기준으로 스크롤을 보정합니다.
   - **즉각적인 반응성 (No Scroll Lag)**: 연속 키 입력(Key Repeat) 시 커서가 화면 밖으로 밀리지 않도록 애니메이션(`smooth`) 없이 즉시(`scrollTop` 직접 갱신) 스크롤합니다.
   - **마우스 휠 스크롤과의 조화**: 사용자가 마우스 휠/트랙패드로만 화면을 스크롤할 때는(커서 좌표가 변하지 않는 한) 강제로 커서 위치로 되돌리지 않으며, 이후 키보드로 커서를 이동하거나 입력할 때 다시 커서 위치로 뷰포트를 복귀시킵니다.
-  - **탭별 커서 및 스크롤 위치 보존**: 탭 전환(`Ctrl+Tab`, 탭 클릭 등) 시 각 탭의 마지막 커서 위치(`cursorRow`, `cursorCol`)와 스크롤 위치(`scrollTop`)를 저장·복원하여 탭 이동 후에도 이전 작업 위치가 유지되도록 합니다.
+  - **탭별 독립 버퍼 및 커서·스크롤 위치 보존**: 각 탭은 독립된 Neovim 버퍼를 사용하여 파일 로드·외부 리로드 시 undo 히스토리를 초기화(초기 로드 직후 `u` 입력 시 내용 삭제 방지)하고 탭 전환(`Ctrl+Tab`/`Ctrl+PageDown`, `Ctrl+Shift+Tab`/`Ctrl+PageUp`, 탭 클릭 등) 시 각 탭의 undo 이력과 마지막 커서 위치(`cursorRow`, `cursorCol`)·스크롤 위치(`scrollTop`)를 보존·복원합니다.
 - **마우스 조작, Visual 선택 렌더링 및 우클릭 컨텍스트 메뉴 (`mouse=a` + OS 기본 동작)**:
   - **클릭 커서 이동**: 렌더링 뷰·코드 뷰 모두에서 가변 폰트, 자동 줄바꿈, 한글/영문 혼용 텍스트에 대해 정확한 문자 좌표로 커서를 이동합니다. 단일 클릭은 현재 모드(Normal/Insert)를 유지하며, Visual/Command 모드는 해제하고 IME 조합 중 텍스트는 먼저 확정합니다. 체크박스 토글 및 링크 `Ctrl/Cmd+클릭`은 기존 동작을 유지합니다.
   - **드래그 & 보조 선택 제스처**: 마우스 드래그(`v`), 더블클릭(단어 선택·확장), 트리플클릭(줄 단위 `V` 선택·확장), `Shift+클릭`(범위 확장), 드래그 중 뷰포트 상·하단 경계 자동 스크롤(`requestAnimationFrame`)을 지원합니다. 키보드 Visual(`v`, `V`, `Ctrl+V`)과 마우스 선택 모두 동일한 DOM 하이라이트(`.visual-sel`)로 렌더링됩니다.

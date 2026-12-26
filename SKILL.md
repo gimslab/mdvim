@@ -178,8 +178,8 @@ node bin/mdvim-ctl.js insert-text "안녕하세요, AI가 작성한 마크다운
 | `format.toggleCode`| `Format` | Toggle Inline Code (`` `text` ``) at cursor | - |
 | `format.toggleCheckbox`| `Format` | Toggle Task Checkbox (`- [ ]` ⟷ `- [x]`) on current line | `Ctrl+L` |
 | `tab.new`         | `Tab` | Open new Untitled Document Tab | `Ctrl+T` |
-| `tab.next`        | `Tab` | Switch to next Tab | `Ctrl+Tab` |
-| `tab.prev`        | `Tab` | Switch to previous Tab | `Ctrl+Shift+Tab` |
+| `tab.next`        | `Tab` | Switch to next Tab | `Ctrl+Tab / Ctrl+PageDown` |
+| `tab.prev`        | `Tab` | Switch to previous Tab | `Ctrl+Shift+Tab / Ctrl+PageUp` |
 | `tab.close`       | `Tab` | Close active Tab | `Ctrl+W` |
 | `app.quit`        | `Editor` | Auto-save dirty tabs and quit mdvim | `Ctrl+Q / Alt+F4` |
 | `edit.copy`       | `Editor` | Copy active Visual selection (Rich Markdown in Rendered View) to OS clipboard | `Ctrl+C / Cmd+C` |
