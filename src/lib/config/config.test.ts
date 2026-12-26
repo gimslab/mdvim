@@ -11,8 +11,8 @@ import {
 } from './index';
 
 describe('mdvim configuration system', () => {
-  it('has default fontSize of 12 matching Obsidian baseline', () => {
-    expect(defaultConfig.fontSize).toBe(12);
+  it('has default fontSize of 13', () => {
+    expect(defaultConfig.fontSize).toBe(13);
   });
 
   it('resolves default shortcuts properly according to mode', () => {
@@ -80,8 +80,8 @@ showToolbar = true
     expect(parseTomlConfig('[general]\nfontSize = 4').fontSize).toBe(8);
     expect(parseTomlConfig('[general]\nfontSize = 99').fontSize).toBe(36);
     expect(parseTomlConfig('[general]\nfontSize = 14.6').fontSize).toBe(15);
-    expect(parseTomlConfig('[general]\nfontSize = -3').fontSize).toBe(12);
-    expect(parseTomlConfig('[general]\nfontSize = "invalid"').fontSize).toBe(12);
+    expect(parseTomlConfig('[general]\nfontSize = -3').fontSize).toBe(13);
+    expect(parseTomlConfig('[general]\nfontSize = "invalid"').fontSize).toBe(13);
   });
 
   it('serializes config roundtrip cleanly including fontSize and quoted =/+ shortcuts', () => {
@@ -90,7 +90,7 @@ showToolbar = true
     const toml = serializeTomlConfig(defaultConfig);
     expect(toml).toContain('[general]');
     expect(toml).toContain('locale = "ko"');
-    expect(toml).toContain('fontSize = 12');
+    expect(toml).toContain('fontSize = 13');
     expect(toml).toContain('showInlineTitle = true');
     expect(toml).toContain('showToolbar = false');
     expect(toml).toContain('[shortcuts.always]');
@@ -102,7 +102,7 @@ showToolbar = true
 
     const parsed = parseTomlConfig(toml);
     expect(parsed.locale).toBe('ko');
-    expect(parsed.fontSize).toBe(12);
+    expect(parsed.fontSize).toBe(13);
     expect(parsed.showInlineTitle).toBe(true);
     expect(parsed.showToolbar).toBe(false);
     expect(parsed.shortcuts?.length).toBe(defaultConfig.shortcuts.length);

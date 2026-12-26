@@ -78,8 +78,8 @@ mdvim ctl get-state
   },
   "mode": "n",
   "blocking": false,
-  "fontSize": 12,
-  "defaultFontSize": 12,
+  "fontSize": 13,
+  "defaultFontSize": 13,
   "showToolbar": false
 }
 ```
@@ -171,7 +171,7 @@ node bin/mdvim-ctl.js insert-text "안녕하세요, AI가 작성한 마크다운
 | `view.toggleToolbar` | `View` | Toggle top toolbar action/view buttons (hidden by default; `config.toml` `showToolbar`) | - |
 | `view.fontSizeIncrease` | `View` | Increase editor font size by 1px (`8`–`36px`) | `Ctrl+=` |
 | `view.fontSizeDecrease` | `View` | Decrease editor font size by 1px (`8`–`36px`) | `Ctrl+-` |
-| `view.fontSizeReset` | `View` | Reset editor font size to configured `config.toml` default (`12px`) | `Ctrl+0` |
+| `view.fontSizeReset` | `View` | Reset editor font size to configured `config.toml` default (`13px`) | `Ctrl+0` |
 | `format.toggleBold`| `Format` | Toggle Bold (`**text**`) on word at cursor | `Ctrl+B` |
 | `format.toggleItalic`| `Format` | Toggle Italic (`*text*`) on word at cursor | `Ctrl+I` |
 | `format.toggleStrikethrough`| `Format` | Toggle Strikethrough (`~~text~~`) on word at cursor | `Ctrl+D` |

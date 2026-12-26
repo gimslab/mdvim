@@ -10,8 +10,8 @@ import {
 } from './index';
 
 describe('font size utilities', () => {
-  it('uses 12px default and 8px..36px bounds', () => {
-    expect(DEFAULT_FONT_SIZE).toBe(12);
+  it('uses 13px default and 8px..36px bounds', () => {
+    expect(DEFAULT_FONT_SIZE).toBe(13);
     expect(MIN_FONT_SIZE).toBe(8);
     expect(MAX_FONT_SIZE).toBe(36);
     expect(clampFontSize(5)).toBe(8);
@@ -20,25 +20,25 @@ describe('font size utilities', () => {
   });
 
   it('normalizes numbers, numeric strings, out-of-range, and invalid values', () => {
-    expect(normalizeFontSize(undefined)).toBe(12);
-    expect(normalizeFontSize(null)).toBe(12);
+    expect(normalizeFontSize(undefined)).toBe(13);
+    expect(normalizeFontSize(null)).toBe(13);
     expect(normalizeFontSize(18)).toBe(18);
     expect(normalizeFontSize('16')).toBe(16);
     expect(normalizeFontSize(' 14.4 ')).toBe(14);
     expect(normalizeFontSize(4)).toBe(8);
     expect(normalizeFontSize(99)).toBe(36);
-    expect(normalizeFontSize(0)).toBe(12);
-    expect(normalizeFontSize(-5)).toBe(12);
-    expect(normalizeFontSize(Number.NaN)).toBe(12);
-    expect(normalizeFontSize(Number.POSITIVE_INFINITY)).toBe(12);
-    expect(normalizeFontSize('')).toBe(12);
-    expect(normalizeFontSize('abc')).toBe(12);
+    expect(normalizeFontSize(0)).toBe(13);
+    expect(normalizeFontSize(-5)).toBe(13);
+    expect(normalizeFontSize(Number.NaN)).toBe(13);
+    expect(normalizeFontSize(Number.POSITIVE_INFINITY)).toBe(13);
+    expect(normalizeFontSize('')).toBe(13);
+    expect(normalizeFontSize('abc')).toBe(13);
     expect(normalizeFontSize('invalid', 14)).toBe(14);
   });
 
   it('steps font size by 1px and reports min/max bounds', () => {
-    expect(stepFontSize(12, 1)).toEqual({ size: 13, changed: true, bound: null });
-    expect(stepFontSize(12, -1)).toEqual({ size: 11, changed: true, bound: null });
+    expect(stepFontSize(13, 1)).toEqual({ size: 14, changed: true, bound: null });
+    expect(stepFontSize(13, -1)).toEqual({ size: 12, changed: true, bound: null });
 
     expect(stepFontSize(35, 1)).toEqual({ size: 36, changed: true, bound: 'max' });
     expect(stepFontSize(36, 1)).toEqual({ size: 36, changed: false, bound: 'max' });

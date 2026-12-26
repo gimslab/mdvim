@@ -3227,7 +3227,7 @@
   .raw-md {
     margin: 0;
     flex: 1;
-    font-family: 'JetBrains Mono', 'D2Coding', monospace;
+    font-family: 'D2Coding ligature', 'D2Coding', 'JetBrains Mono', monospace;
     font-size: 12px;
     line-height: 1.5;
     color: #15803d;
@@ -3250,12 +3250,12 @@
     z-index: -1;
   }
   .inline-title {
-    margin: 0 0 0.6em 0;
+    margin: 0 0 0.5em 0;
     padding: 0 6px;
-    font-family: 'Pretendard', 'Noto Sans KR', system-ui, -apple-system, sans-serif;
-    font-size: calc(var(--editor-font-size, 12px) * 28 / 15);
+    font-family: 'D2Coding ligature', 'D2Coding', 'JetBrains Mono', monospace;
+    font-size: calc(var(--editor-font-size, 13px) * 28 / 15);
     font-weight: 700;
-    line-height: 1.3;
+    line-height: 1.2;
     color: var(--text-primary);
     letter-spacing: -0.01em;
     word-break: break-word;
@@ -3266,22 +3266,22 @@
     -webkit-user-select: none;
   }
   .line {
-    min-height: 1.65em;
-    line-height: 1.65;
+    min-height: 1.5em;
+    line-height: 1.5;
     white-space: pre-wrap;
     word-break: break-all;
     tab-size: 4;
-    padding: 1px 6px;
+    padding: 0 6px;
     border-radius: 4px;
-    font-family: 'JetBrains Mono', 'D2Coding', monospace;
-    font-size: var(--editor-font-size, 12px);
+    font-family: 'D2Coding ligature', 'D2Coding', 'JetBrains Mono', monospace;
+    font-size: var(--editor-font-size, 13px);
     letter-spacing: normal;
   }
   .line.active-line {
     background: #f4f4f5;
   }
   .rendered .line.h1 {
-    font-size: calc(var(--editor-font-size, 12px) * 24 / 15);
+    font-size: calc(var(--editor-font-size, 13px) * 24 / 15);
     font-weight: 700;
     color: #1d4ed8;
     border-bottom: 1px solid var(--border-color);
@@ -3289,12 +3289,12 @@
     margin-bottom: 6px;
   }
   .rendered .line.h2 {
-    font-size: calc(var(--editor-font-size, 12px) * 20 / 15);
+    font-size: calc(var(--editor-font-size, 13px) * 20 / 15);
     font-weight: 700;
     color: #1e40af;
   }
   .rendered .line.h3 {
-    font-size: calc(var(--editor-font-size, 12px) * 17 / 15);
+    font-size: calc(var(--editor-font-size, 13px) * 17 / 15);
     font-weight: 700;
     color: #1e3a8a;
   }
@@ -3303,7 +3303,7 @@
     display: flex;
     align-items: flex-start;
     white-space: normal;
-    padding-left: calc(6px + 14px + var(--list-depth, 0) * var(--editor-font-size, 12px) * 1.6);
+    padding-left: calc(6px + 14px + var(--list-depth, 0) * var(--editor-font-size, 13px) * 1.6);
   }
   .rendered .line.list-line .line-content {
     flex: 1;
@@ -3315,7 +3315,7 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    left: calc(6px + 14px + var(--guide-level, 0) * var(--editor-font-size, 12px) * 1.6 + var(--editor-font-size, 12px) * 0.6);
+    left: calc(6px + 14px + var(--guide-level, 0) * var(--editor-font-size, 13px) * 1.6 + var(--editor-font-size, 13px) * 0.6);
     width: 1px;
     background: #e4e4e7;
     pointer-events: none;
@@ -3325,7 +3325,7 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    height: 1.65em;
+    height: 1.5em;
     margin-right: 4px;
     user-select: none;
   }
@@ -3336,7 +3336,7 @@
   .list-marker.ul-marker {
     color: var(--accent-color);
     font-weight: 700;
-    font-size: calc(var(--editor-font-size, 12px) * 16 / 15);
+    font-size: calc(var(--editor-font-size, 13px) * 16 / 15);
   }
   .list-marker.ol-marker {
     min-width: 1.2em;
@@ -3354,7 +3354,7 @@
   .rendered .line.hr-line {
     display: flex;
     align-items: center;
-    min-height: 1.65em;
+    min-height: 1.5em;
     padding: 4px 6px;
   }
   .hr-bar {
@@ -3379,7 +3379,6 @@
     font-weight: 700;
     color: var(--bold-color);
     background: var(--bold-bg);
-    border-radius: 2px;
   }
   .italic-run {
     font-style: italic;
@@ -3390,7 +3389,7 @@
     color: #64748b;
   }
   .raw-run {
-    font-family: 'JetBrains Mono', 'D2Coding', monospace;
+    font-family: 'D2Coding ligature', 'D2Coding', 'JetBrains Mono', monospace;
     background: #fef9c3;
     color: #713f12;
   }
@@ -3438,7 +3437,7 @@
     gap: 8px;
   }
   .code-run {
-    font-family: 'JetBrains Mono', 'D2Coding', monospace;
+    font-family: 'D2Coding ligature', 'D2Coding', 'JetBrains Mono', monospace;
     background: #f1f5f9;
     color: #be123c;
     padding: 1px 4px;
@@ -3545,7 +3544,7 @@
     background: #e2e8f0;
     padding: 2px 6px;
     border-radius: 4px;
-    font-family: 'JetBrains Mono', 'D2Coding', monospace;
+    font-family: 'D2Coding ligature', 'D2Coding', 'JetBrains Mono', monospace;
     white-space: pre;
   }
   .cmdline-cursor {

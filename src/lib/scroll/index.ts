@@ -75,7 +75,7 @@ export function computeViewportVisibleLines(
   clientHeight: number,
   fontSize: number
 ): number {
-  const lineHeight = Math.max(12, fontSize * 1.65 + 2);
+  const lineHeight = Math.max(12, fontSize * 1.5);
   return Math.max(4, Math.min(200, Math.floor(clientHeight / lineHeight)));
 }
 

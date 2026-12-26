@@ -59,7 +59,7 @@
   - [x] `Ctrl+Shift+P` / `F1` 호출, 한국어/영어 실시간 퍼지·부분문자열 검색, 단축키 배지 표시
 - [x] **사용자 설정 및 단축키 커스터마이징**:
   - [x] `~/.config/mdvim/config.toml` 파서 및 모드별(`normal`, `insert`, `visual`, `always`) 단축키 라우팅 ([config/index.ts](file:///home/gim/projects/mdvim/src/lib/config/index.ts))
-  - [x] 에디터 폰트 크기 설정(`fontSize`, 기본 `12px`, `8`~`36px`) 및 동적 확대/축소/초기화 단축키(`Ctrl/Cmd+=`, `Ctrl/Cmd+-`, `Ctrl/Cmd+0`, `Ctrl/Cmd+마우스 휠`), 조건부 상태바 배지·플로팅 토스트 구현 ([font/index.ts](file:///home/gim/projects/mdvim/src/lib/font/index.ts))
+  - [x] 에디터 폰트 크기 설정(`fontSize`, 기본 `13px`, `8`~`36px`) 및 동적 확대/축소/초기화 단축키(`Ctrl/Cmd+=`, `Ctrl/Cmd+-`, `Ctrl/Cmd+0`, `Ctrl/Cmd+마우스 휠`), 조건부 상태바 배지·플로팅 토스트 구현 ([font/index.ts](file:///home/gim/projects/mdvim/src/lib/font/index.ts))
 - [x] **외부 AI 개발 툴 제어 인터페이스**:
   - [x] Local Unix Domain Socket IPC 서버 (`/tmp/mdvim-{pid}.sock` & `/tmp/mdvim.sock`)
   - [x] CLI 브리지 `bin/mdvim` (`mdvim ctl ping | list-commands | get-state | exec`) 및 멀티라인 텍스트 삽입(`nvim_paste`) 처리
