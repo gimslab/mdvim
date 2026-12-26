@@ -36,6 +36,7 @@ export interface MdvimConfig {
   imagePasteDir: string;
   loadUserNvimConfig: boolean;
   showInlineTitle: boolean;
+  showToolbar: boolean;
   shortcuts: ShortcutRule[];
 }
 
@@ -49,6 +50,7 @@ export const defaultConfig: MdvimConfig = {
   imagePasteDir: './assets',
   loadUserNvimConfig: true,
   showInlineTitle: true,
+  showToolbar: false,
   shortcuts: [
     { key: 'Ctrl+Shift+P', when: 'always', command: 'palette.open' },
     { key: 'F1', when: 'always', command: 'palette.open' },
@@ -309,6 +311,8 @@ export function parseTomlConfig(tomlStr: string): Partial<MdvimConfig> {
         result.autoSaveOnBlur = val === 'true';
       } else if (key === 'showInlineTitle') {
         result.showInlineTitle = val === 'true';
+      } else if (key === 'showToolbar') {
+        result.showToolbar = val === 'true';
       }
     } else if (currentSection.startsWith('shortcuts')) {
       // E.g. [shortcuts.always] or [shortcuts.insert] or [shortcuts.normal]
@@ -339,6 +343,7 @@ export function serializeTomlConfig(cfg: MdvimConfig): string {
     `autoSaveDebounceMs = ${cfg.autoSaveDebounceMs}`,
     `autoSaveOnBlur = ${cfg.autoSaveOnBlur}`,
     `showInlineTitle = ${cfg.showInlineTitle}`,
+    `showToolbar = ${cfg.showToolbar}`,
     '',
   ];
 

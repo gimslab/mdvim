@@ -4,6 +4,7 @@ export function createDefaultRegistry(actions: {
   toggleViewMode: () => void | Promise<void>;
   switchViewMode: (mode: 'rendered' | 'code') => void | Promise<void>;
   toggleInlineTitle?: () => void;
+  toggleToolbar?: () => void;
   increaseFontSize?: () => unknown;
   decreaseFontSize?: () => unknown;
   resetFontSize?: () => unknown;
@@ -61,6 +62,13 @@ export function createDefaultRegistry(actions: {
       titleEn: 'View: Toggle Inline Document Title',
       category: 'View',
       action: () => actions.toggleInlineTitle?.(),
+    },
+    {
+      id: 'view.toggleToolbar',
+      titleKo: '뷰: 상단 툴바 버튼 표시 토글',
+      titleEn: 'View: Toggle Top Toolbar Buttons',
+      category: 'View',
+      action: () => actions.toggleToolbar?.(),
     },
     {
       id: 'view.fontSizeIncrease',

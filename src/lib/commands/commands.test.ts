@@ -105,6 +105,43 @@ describe('createDefaultRegistry', () => {
     expect(toggled).toBe(true);
   });
 
+  it('registers view.toggleToolbar and invokes callback on execution', async () => {
+    let toggled = false;
+    const reg = createDefaultRegistry({
+      toggleViewMode: () => {},
+      switchViewMode: () => {},
+      toggleToolbar: () => {
+        toggled = true;
+      },
+      toggleBold: () => {},
+      toggleItalic: () => {},
+      toggleCode: () => {},
+      newTab: () => {},
+      nextTab: () => {},
+      prevTab: () => {},
+      closeActiveTab: () => {},
+      toggleInspector: () => {},
+    });
+
+    const ctx: CommandContext = {
+      activeTab: {
+        id: 'tab-1',
+        title: 'test.md',
+        viewMode: 'rendered',
+        rawMarkdown: '# Hi',
+        dirty: false,
+      },
+      cursor: { row: 0, col: 0 },
+      mode: 'n',
+      tabsCount: 1,
+      activeTabIndex: 0,
+    };
+
+    expect(reg.get('view.toggleToolbar')).toBeDefined();
+    await reg.execute('view.toggleToolbar', ctx);
+    expect(toggled).toBe(true);
+  });
+
   it('registers font size increase, decrease, and reset commands with shortcuts and callbacks', async () => {
     const calls: string[] = [];
     const reg = createDefaultRegistry({

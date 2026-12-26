@@ -214,17 +214,7 @@
       title: 'untitled.md',
       path: null,
       viewMode: 'rendered',
-      mdModel: parseMarkdown(
-        [
-          '# mdvim 에디터',
-          '',
-          '렌더링 뷰에서 **굵은 글씨**, *기울임*, `인라인 코드`와 Vim 모션을 바로 테스트해 보세요.',
-          '- 첫 번째 목록 **중요** 항목',
-          '- [ ] 할 일 체크박스 항목 (클릭하여 완료 토글)',
-          '',
-          '빈 줄에서 `# 제목` 또는 `**강조**`를 입력하고 Enter나 Esc를 눌러 보세요!',
-        ].join('\n')
-      ),
+      mdModel: parseMarkdown(''),
       dirty: false,
     },
   ]);
@@ -1657,6 +1647,7 @@
     toggleViewMode: () => switchViewMode(activeTab.viewMode === 'rendered' ? 'code' : 'rendered'),
     switchViewMode: (m) => switchViewMode(m),
     toggleInlineTitle: () => { config.showInlineTitle = !config.showInlineTitle; },
+    toggleToolbar: () => { config.showToolbar = !config.showToolbar; },
     increaseFontSize: () => adjustFontSize(1),
     decreaseFontSize: () => adjustFontSize(-1),
     resetFontSize: () => resetFontSize(),
@@ -2812,6 +2803,7 @@
       blocking: nvimState.blocking,
       fontSize: currentFontSize,
       defaultFontSize: config.fontSize,
+      showToolbar: config.showToolbar,
     };
     invoke('ctl_report_state', { stateJson: st }).catch(() => {});
   });
@@ -2823,6 +2815,7 @@
       {#each tabs as tab, idx (tab.id)}
         <button
           class="tab-btn {idx === activeTabIndex ? 'active' : ''}"
+          title={tab.path ?? tab.title}
           onclick={() => selectTab(idx)}
         >
           {tab.title}{tab.readonly ? ' [RO]' : ''}{tab.dirty ? ' •' : ''}
@@ -2831,54 +2824,56 @@
       <button class="tab-add-btn" onclick={addNewTab}>{msg.newTab}</button>
     </div>
 
-    <div class="view-switcher">
-      <button
-        class="action-btn"
-        onclick={() => openFile()}
-        title="파일 열기 (Ctrl+O)"
-      >
-        📂 {msg.openFile}
-      </button>
-      <button
-        class="action-btn"
-        onclick={() => saveFile()}
-        title="파일 저장 (Ctrl+S)"
-      >
-        💾 {msg.saveFile}
-      </button>
-      <button
-        class={activeTab.viewMode === 'rendered' ? 'active' : ''}
-        onclick={() => switchViewMode('rendered')}
-      >
-        {msg.renderedView}
-      </button>
-      <button
-        class={activeTab.viewMode === 'code' ? 'active' : ''}
-        onclick={() => switchViewMode('code')}
-      >
-        {msg.codeView}
-      </button>
-      <button
-        class={showInspector ? 'active' : ''}
-        onclick={() => (showInspector = !showInspector)}
-        title="실제 마크다운 원본 확인 패널 토글"
-      >
-        MD 원본 확인
-      </button>
-      <button
-        class="lang-btn"
-        onclick={() => (config.locale = config.locale === 'ko' ? 'en' : 'ko')}
-      >
-        {config.locale.toUpperCase()}
-      </button>
-      <button
-        class="palette-btn"
-        onclick={() => (showCommandPalette = true)}
-        title="커맨드 팔레트 (Ctrl+Shift+P / F1)"
-      >
-        ⌨ 커맨드 (Ctrl+Shift+P)
-      </button>
-    </div>
+    {#if config.showToolbar}
+      <div class="view-switcher">
+        <button
+          class="action-btn"
+          onclick={() => openFile()}
+          title="파일 열기 (Ctrl+O)"
+        >
+          📂 {msg.openFile}
+        </button>
+        <button
+          class="action-btn"
+          onclick={() => saveFile()}
+          title="파일 저장 (Ctrl+S)"
+        >
+          💾 {msg.saveFile}
+        </button>
+        <button
+          class={activeTab.viewMode === 'rendered' ? 'active' : ''}
+          onclick={() => switchViewMode('rendered')}
+        >
+          {msg.renderedView}
+        </button>
+        <button
+          class={activeTab.viewMode === 'code' ? 'active' : ''}
+          onclick={() => switchViewMode('code')}
+        >
+          {msg.codeView}
+        </button>
+        <button
+          class={showInspector ? 'active' : ''}
+          onclick={() => (showInspector = !showInspector)}
+          title="실제 마크다운 원본 확인 패널 토글"
+        >
+          MD 원본 확인
+        </button>
+        <button
+          class="lang-btn"
+          onclick={() => (config.locale = config.locale === 'ko' ? 'en' : 'ko')}
+        >
+          {config.locale.toUpperCase()}
+        </button>
+        <button
+          class="palette-btn"
+          onclick={() => (showCommandPalette = true)}
+          title="커맨드 팔레트 (Ctrl+Shift+P / F1)"
+        >
+          ⌨ 커맨드 (Ctrl+Shift+P)
+        </button>
+      </div>
+    {/if}
   </header>
 
   {#if statusNotice}
@@ -3060,18 +3055,43 @@
   }
   .topbar {
     display: flex;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: space-between;
     padding: 6px 12px;
     background: var(--bg-secondary);
     border-bottom: 1px solid var(--border-color);
     gap: 12px;
+    min-width: 0;
   }
   .tabs-bar {
     display: flex;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 4px;
+    flex: 1 1 auto;
+    min-width: 0;
     overflow-x: auto;
+    overflow-y: hidden;
+    --scrollbar-thumb: #71717a;
+    --scrollbar-track: transparent;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+  @supports not (scrollbar-color: auto) {
+    .tabs-bar {
+      scrollbar-width: auto;
+    }
+    .tabs-bar::-webkit-scrollbar {
+      height: 4px;
+    }
+    .tabs-bar::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+      border-radius: 2px;
+    }
+    .tabs-bar::-webkit-scrollbar-track {
+      background: var(--scrollbar-track);
+    }
   }
   .tab-btn,
   .tab-add-btn,
@@ -3083,7 +3103,16 @@
     padding: 5px 10px;
     font-size: 12px;
     font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    flex-shrink: 0;
+    outline-offset: -2px;
     cursor: pointer;
+  }
+  .tab-btn {
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .tab-btn.active,
   .view-switcher button.active {
@@ -3093,6 +3122,8 @@
   }
   .view-switcher {
     display: flex;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
     align-items: center;
     gap: 6px;
   }

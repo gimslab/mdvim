@@ -37,6 +37,7 @@ locale = "en"
 theme = "dark"
 fontSize = 16 # custom font size
 showInlineTitle = false
+showToolbar = true
 
 [shortcuts.always]
 "Ctrl+K" = "editor.toggleInspector"
@@ -54,6 +55,7 @@ showInlineTitle = false
     expect(parsed.theme).toBe('dark');
     expect(parsed.fontSize).toBe(16);
     expect(parsed.showInlineTitle).toBe(false);
+    expect(parsed.showToolbar).toBe(true);
     expect(parsed.shortcuts?.length).toBe(4);
 
     const merged: MdvimConfig = {
@@ -64,6 +66,7 @@ showInlineTitle = false
 
     expect(merged.fontSize).toBe(16);
     expect(merged.showInlineTitle).toBe(false);
+    expect(merged.showToolbar).toBe(true);
     expect(resolveShortcut(merged, 'Ctrl+K', 'n')).toBe('editor.toggleInspector');
     expect(resolveShortcut(merged, 'Ctrl+=', 'n')).toBe('nvim');
     expect(resolveShortcut(merged, 'Ctrl+L', 'n')).toBe('format.toggleCheckbox');
@@ -83,11 +86,13 @@ showInlineTitle = false
 
   it('serializes config roundtrip cleanly including fontSize and quoted =/+ shortcuts', () => {
     expect(defaultConfig.showInlineTitle).toBe(true);
+    expect(defaultConfig.showToolbar).toBe(false);
     const toml = serializeTomlConfig(defaultConfig);
     expect(toml).toContain('[general]');
     expect(toml).toContain('locale = "ko"');
     expect(toml).toContain('fontSize = 12');
     expect(toml).toContain('showInlineTitle = true');
+    expect(toml).toContain('showToolbar = false');
     expect(toml).toContain('[shortcuts.always]');
     expect(toml).toContain('"Ctrl+Shift+P" = "palette.open"');
     expect(toml).toContain('"Ctrl+=" = "view.fontSizeIncrease"');
@@ -99,6 +104,7 @@ showInlineTitle = false
     expect(parsed.locale).toBe('ko');
     expect(parsed.fontSize).toBe(12);
     expect(parsed.showInlineTitle).toBe(true);
+    expect(parsed.showToolbar).toBe(false);
     expect(parsed.shortcuts?.length).toBe(defaultConfig.shortcuts.length);
   });
 });
