@@ -152,6 +152,7 @@
 
 | 날짜 | 주요 변경 내용 | 관련 커밋 |
 |---|---|---|
+| 2026-12-26 | 앱 최초 실행 시 빈 문서 시작, 상단 툴바 버튼 기본 숨김(`showToolbar = false`, `view.toggleToolbar`), 다중 탭 한 줄 고정(말줄임·가로 스크롤) 구현 | `ccfe06c` |
 | 2026-12-13 | Navi(Normal/Visual) / Edit(Insert/Select) 공통 기본 네비게이션(`Home`, `End`, `PageUp`, `PageDown`, `Ctrl+Home/End`, 단어 이동, macOS `Cmd`/`Opt`, `Shift+Tab`), `Shift+이동키` 텍스트 선택 및 하이라이트, 뷰포트 동기화 페이징, IME/명령줄/팔레트/설정 연동 구현 | — |
 | 2026-12-13 | 마우스 조작(클릭/드래그/더블·트리플클릭/`Shift+클릭`/경계 자동 스크롤), Visual 선택 하이라이트 렌더링, 우클릭 컨텍스트 메뉴, 가운데 버튼(`PRIMARY`) 붙여넣기, `arboard` OS 클립보드 및 플랫폼별 단축키 구현 | — |
 | 2026-12-13 | 에디터 기본 폰트 크기(`12px`, `config.toml` `fontSize`) 및 동적 확대/축소/초기화 단축키(`Ctrl/Cmd+=`, `-`, `0`, `Ctrl/Cmd+마우스 휠`), 조건부 상태바 배지·플로팅 토스트 구현 | `27ee2c0` |

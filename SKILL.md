@@ -79,7 +79,8 @@ mdvim ctl get-state
   "mode": "n",
   "blocking": false,
   "fontSize": 12,
-  "defaultFontSize": 12
+  "defaultFontSize": 12,
+  "showToolbar": false
 }
 ```
 
@@ -167,6 +168,7 @@ node bin/mdvim-ctl.js insert-text "안녕하세요, AI가 작성한 마크다운
 | `view.setRendered`| `View` | Switch to Rendered WYSIWYG View | - |
 | `view.setCode`    | `View` | Switch to Raw Markdown Code View | - |
 | `view.toggleInlineTitle` | `View` | Toggle Obsidian-style inline document title (filename header) in Rendered View | - |
+| `view.toggleToolbar` | `View` | Toggle top toolbar action/view buttons (hidden by default; `config.toml` `showToolbar`) | - |
 | `view.fontSizeIncrease` | `View` | Increase editor font size by 1px (`8`–`36px`) | `Ctrl+=` |
 | `view.fontSizeDecrease` | `View` | Decrease editor font size by 1px (`8`–`36px`) | `Ctrl+-` |
 | `view.fontSizeReset` | `View` | Reset editor font size to configured `config.toml` default (`12px`) | `Ctrl+0` |

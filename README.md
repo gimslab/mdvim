@@ -280,7 +280,9 @@ Normal/Visual(Navi) 모드와 Insert/Select(Edit) 모드 모두에서 일반 에
 [general]
 fontSize = 12
 showInlineTitle = true
+showToolbar = false
 ```
+- `showToolbar`: 상단 툴바 버튼(열기·저장·렌더링/코드 뷰·MD 원본 확인·언어·커맨드) 표시 여부(기본값 `false`, 커맨드 팔레트 `view.toggleToolbar`로 토글 가능).
 
 ---
 
