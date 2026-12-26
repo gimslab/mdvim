@@ -23,6 +23,8 @@ struct NvimSession {
     last_cursor_col_byte: usize,
     last_cursor_col_char: usize,
     last_viewport_lines: usize,
+    tab_buffers: HashMap<String, i64>,
+    active_tab_id: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -235,6 +237,8 @@ impl NvimSession {
             last_cursor_col_byte: 0,
             last_cursor_col_char: 0,
             last_viewport_lines: 0,
+            tab_buffers: HashMap::new(),
+            active_tab_id: None,
         };
 
         session.call(
@@ -312,7 +316,7 @@ impl NvimSession {
                 "nnoremap <silent> ZZ :<C-u>let g:mdvim_ex_cmd = 'wq'<CR> | nnoremap <silent> ZQ :<C-u>let g:mdvim_ex_cmd = 'q!'<CR>",
             )],
         )?;
-        session.set_lines(&initial_lines)?;
+        session.set_lines_clear_undo(0, &initial_lines)?;
 
         Ok(session)
     }
@@ -380,6 +384,21 @@ impl NvimSession {
                 Value::from(-1),
                 Value::from(false),
                 Value::Array(val_lines),
+            ],
+        )?;
+        self.last_lines = lines.to_vec();
+        Ok(())
+    }
+
+    fn set_lines_clear_undo(&mut self, bufnr: i64, lines: &[String]) -> Result<(), String> {
+        let val_lines: Vec<Value> = lines.iter().map(|s| Value::from(s.as_str())).collect();
+        self.call(
+            "nvim_exec_lua",
+            vec![
+                Value::from(
+                    "local bufnr, lines = ...\nlocal prev_ul = vim.bo[bufnr].undolevels\nif prev_ul == -1 then prev_ul = vim.go.undolevels end\nvim.bo[bufnr].undolevels = -1\nvim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)\nvim.bo[bufnr].undolevels = prev_ul\nvim.bo[bufnr].modified = false",
+                ),
+                Value::Array(vec![Value::from(bufnr), Value::Array(val_lines)]),
             ],
         )?;
         self.last_lines = lines.to_vec();
@@ -1109,6 +1128,109 @@ impl NvimSession {
         );
         self.get_state()
     }
+
+    fn switch_tab(
+        &mut self,
+        tab_id: &str,
+        lines: &[String],
+        cursor_row: usize,
+        cursor_col_char: usize,
+        force_reload: bool,
+    ) -> Result<NvimState, String> {
+        let (mode, blocking) = self.get_mode_and_blocking()?;
+        if blocking || mode != "n" {
+            let _ = self.call("nvim_input", vec![Value::from("<C-\\><C-n>")]);
+            let _ = self.get_mode_and_blocking()?;
+        }
+
+        let existing_valid_buf = if let Some(&bufnr) = self.tab_buffers.get(tab_id) {
+            match self.call(
+                "nvim_exec_lua",
+                vec![
+                    Value::from("local b = ...; return vim.api.nvim_buf_is_valid(b)"),
+                    Value::Array(vec![Value::from(bufnr)]),
+                ],
+            ) {
+                Ok(v) if v.as_bool() == Some(true) => Some(bufnr),
+                _ => {
+                    self.tab_buffers.remove(tab_id);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        if let (Some(bufnr), false) = (existing_valid_buf, force_reload) {
+            self.call(
+                "nvim_exec_lua",
+                vec![
+                    Value::from("local b = ...; vim.api.nvim_win_set_buf(0, b)"),
+                    Value::Array(vec![Value::from(bufnr)]),
+                ],
+            )?;
+        } else {
+            let bufnr = if let Some(b) = existing_valid_buf {
+                self.call(
+                    "nvim_exec_lua",
+                    vec![
+                        Value::from("local b = ...; vim.api.nvim_win_set_buf(0, b)"),
+                        Value::Array(vec![Value::from(b)]),
+                    ],
+                )?;
+                b
+            } else {
+                let delete_old = self.tab_buffers.is_empty();
+                let new_buf_val = self.call(
+                    "nvim_exec_lua",
+                    vec![
+                        Value::from(
+                            "local delete_old = ...\nlocal old_buf = vim.api.nvim_get_current_buf()\nlocal new_buf = vim.api.nvim_create_buf(false, false)\nvim.api.nvim_win_set_buf(0, new_buf)\nif delete_old and old_buf ~= new_buf then\n  pcall(vim.api.nvim_buf_delete, old_buf, { force = true })\nend\nreturn new_buf",
+                        ),
+                        Value::Array(vec![Value::from(delete_old)]),
+                    ],
+                )?;
+                let b = new_buf_val
+                    .as_i64()
+                    .ok_or_else(|| "Failed to create Neovim buffer".to_string())?;
+                self.tab_buffers.insert(tab_id.to_string(), b);
+                b
+            };
+            self.set_lines_clear_undo(bufnr, lines)?;
+        }
+
+        self.active_tab_id = Some(tab_id.to_string());
+        let cur_lines = self.get_lines()?;
+        let row_1 = (cursor_row + 1).max(1).min(cur_lines.len().max(1));
+        let line_str = cur_lines.get(row_1 - 1).map(|l| l.as_str()).unwrap_or("");
+        let byte_col = char_col_to_byte_col(line_str, cursor_col_char, false);
+        let _ = self.call(
+            "nvim_win_set_cursor",
+            vec![
+                Value::from(0),
+                Value::Array(vec![Value::from(row_1 as u64), Value::from(byte_col as u64)]),
+            ],
+        );
+        self.get_state()
+    }
+
+    fn close_tab(&mut self, tab_id: &str) -> Result<(), String> {
+        if let Some(bufnr) = self.tab_buffers.remove(tab_id) {
+            let _ = self.call(
+                "nvim_exec_lua",
+                vec![
+                    Value::from(
+                        "local b = ...\nif vim.api.nvim_buf_is_valid(b) and vim.api.nvim_get_current_buf() ~= b then\n  pcall(vim.api.nvim_buf_delete, b, { force = true })\nend",
+                    ),
+                    Value::Array(vec![Value::from(bufnr)]),
+                ],
+            );
+        }
+        if self.active_tab_id.as_deref() == Some(tab_id) {
+            self.active_tab_id = None;
+        }
+        Ok(())
+    }
 }
 
 struct AppState(Mutex<NvimSession>);
@@ -1288,6 +1410,34 @@ async fn nvim_set_buffer(
         cursor_col_char,
         join_undo.unwrap_or(false),
     )
+}
+
+#[tauri::command]
+async fn nvim_switch_tab(
+    tab_id: String,
+    lines: Vec<String>,
+    cursor_row: usize,
+    cursor_col_char: usize,
+    force_reload: Option<bool>,
+    state: tauri::State<'_, AppState>,
+) -> Result<NvimState, String> {
+    let mut s = state.0.lock().map_err(|e| e.to_string())?;
+    s.switch_tab(
+        &tab_id,
+        &lines,
+        cursor_row,
+        cursor_col_char,
+        force_reload.unwrap_or(false),
+    )
+}
+
+#[tauri::command]
+async fn nvim_close_tab(
+    tab_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    let mut s = state.0.lock().map_err(|e| e.to_string())?;
+    s.close_tab(&tab_id)
 }
 
 #[tauri::command]
@@ -3099,6 +3249,8 @@ fn main() {
             nvim_paste_text,
             nvim_set_register,
             nvim_set_buffer,
+            nvim_switch_tab,
+            nvim_close_tab,
             nvim_set_cursor,
             nvim_set_visual_selection,
             nvim_enter_insert_at,
@@ -3631,6 +3783,95 @@ mod tests {
         let st = sess.get_state().unwrap();
         assert_eq!(st.mode, "i");
         assert_eq!((st.cursor_row, st.cursor_col_char), (1, 3));
+    }
+
+    #[test]
+    fn test_per_tab_buffers_and_undo_reset_on_load() {
+        let mut sess = NvimSession::new(vec![String::new()]).expect("spawn nvim");
+
+        // 1. Freshly loaded file: pressing 'u' immediately must NOT clear the content
+        let st_a = sess
+            .switch_tab(
+                "tab-a",
+                &["# Title A".to_string(), "body line A".to_string()],
+                0,
+                0,
+                false,
+            )
+            .unwrap();
+        assert_eq!(st_a.lines, vec!["# Title A", "body line A"]);
+
+        let st_a_u = send_keys(&mut sess, "u");
+        assert_eq!(st_a_u.lines, vec!["# Title A", "body line A"]);
+
+        // 2. Edit tab-a, undo once -> returns to loaded content; undo again -> stays at loaded content
+        let st_a_ed = send_keys(&mut sess, "dd");
+        assert_eq!(st_a_ed.lines, vec!["body line A"]);
+
+        let st_a_undo1 = send_keys(&mut sess, "u");
+        assert_eq!(st_a_undo1.lines, vec!["# Title A", "body line A"]);
+
+        let st_a_undo2 = send_keys(&mut sess, "u");
+        assert_eq!(st_a_undo2.lines, vec!["# Title A", "body line A"]);
+
+        // Make another edit on tab-a before switching away
+        let st_a_ed2 = send_keys(&mut sess, "oextra line<Esc>");
+        assert_eq!(st_a_ed2.lines, vec!["# Title A", "extra line", "body line A"]);
+
+        // 3. Open tab-b: pressing 'u' must NOT revert to tab-a or empty
+        let st_b = sess
+            .switch_tab("tab-b", &["tab B line 1".to_string()], 0, 0, false)
+            .unwrap();
+        assert_eq!(st_b.lines, vec!["tab B line 1"]);
+
+        let st_b_u = send_keys(&mut sess, "u");
+        assert_eq!(st_b_u.lines, vec!["tab B line 1"]);
+
+        // Edit tab-b
+        let st_b_ed = send_keys(&mut sess, "A edited<Esc>");
+        assert_eq!(st_b_ed.lines, vec!["tab B line 1 edited"]);
+
+        // 4. Switch back to tab-a: preserves edited content AND its independent undo history
+        let st_a_back = sess
+            .switch_tab(
+                "tab-a",
+                &["# Title A".to_string(), "extra line".to_string(), "body line A".to_string()],
+                0,
+                0,
+                false,
+            )
+            .unwrap();
+        assert_eq!(st_a_back.lines, vec!["# Title A", "extra line", "body line A"]);
+
+        let st_a_back_u = send_keys(&mut sess, "u");
+        assert_eq!(st_a_back_u.lines, vec!["# Title A", "body line A"]);
+
+        let st_a_back_u2 = send_keys(&mut sess, "u");
+        assert_eq!(st_a_back_u2.lines, vec!["# Title A", "body line A"]);
+
+        // 5. Switch back to tab-b and verify its edit & undo are also preserved independently
+        let st_b_back = sess
+            .switch_tab("tab-b", &["ignored".to_string()], 0, 0, false)
+            .unwrap();
+        assert_eq!(st_b_back.lines, vec!["tab B line 1 edited"]);
+
+        let st_b_back_u = send_keys(&mut sess, "u");
+        assert_eq!(st_b_back_u.lines, vec!["tab B line 1"]);
+
+        // 6. Force reload replaces content and clears undo history
+        let st_b_reloaded = sess
+            .switch_tab("tab-b", &["reloaded from disk".to_string()], 0, 0, true)
+            .unwrap();
+        assert_eq!(st_b_reloaded.lines, vec!["reloaded from disk"]);
+
+        let st_b_reloaded_u = send_keys(&mut sess, "u");
+        assert_eq!(st_b_reloaded_u.lines, vec!["reloaded from disk"]);
+
+        // 7. Close tab-a without disrupting active tab-b
+        sess.close_tab("tab-a").unwrap();
+        assert!(!sess.tab_buffers.contains_key("tab-a"));
+        let st_b_after_close = sess.get_state().unwrap();
+        assert_eq!(st_b_after_close.lines, vec!["reloaded from disk"]);
     }
 }
 

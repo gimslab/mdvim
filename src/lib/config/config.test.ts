@@ -151,6 +151,38 @@ describe('default shortcuts', () => {
     }
   });
 
+  it('maps Ctrl+PageDown and Ctrl+PageUp to tab.next and tab.prev in every mode and platform', () => {
+    for (const platform of ['linux', 'windows', 'macos'] as const) {
+      for (const mode of ['n', 'i', 'v', 'V', 's', 'c']) {
+        for (const key of ['Ctrl+PageDown', 'Ctrl+PgDn', 'Cmd+PageDown', 'Ctrl+Tab']) {
+          expect(resolveShortcut(defaultConfig, key, mode, platform)).toBe('tab.next');
+        }
+        for (const key of ['Ctrl+PageUp', 'Ctrl+PgUp', 'Cmd+PageUp', 'Ctrl+Shift+Tab']) {
+          expect(resolveShortcut(defaultConfig, key, mode, platform)).toBe('tab.prev');
+        }
+      }
+    }
+
+    const comboNext = buildKeyComboFromEvent({
+      ctrlKey: true,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      key: 'Process',
+      code: 'PageDown',
+    });
+    expect(comboNext).toBe('Ctrl+PageDown');
+    expect(resolveShortcut(defaultConfig, comboNext, 'i')).toBe('tab.next');
+
+    const parsed = parseTomlConfig('[shortcuts.always]\n"Ctrl+PageDown" = "nvim"');
+    const merged: MdvimConfig = {
+      ...defaultConfig,
+      ...parsed,
+      shortcuts: mergeShortcutRules(defaultConfig.shortcuts, parsed.shortcuts),
+    };
+    expect(resolveShortcut(merged, 'Ctrl+PageDown', 'n')).toBe('nvim');
+  });
+
   it('normalizes trailing plus and Shift+= cleanly', () => {
     expect(normalizeKey('Ctrl++')).toBe(normalizeKey('Ctrl+Shift+='));
     expect(normalizeKey('Cmd++')).toBe(normalizeKey('Cmd+NumpadAdd'));

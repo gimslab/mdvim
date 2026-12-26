@@ -4,7 +4,10 @@ import {
   computeViewportVisibleLines,
   computePageScrollTop,
   scrollEditorCursorIntoView,
+  computeNextTabScrollLeft,
+  scrollActiveTabIntoView,
   DEFAULT_SCROLL_MARGIN_PX,
+  DEFAULT_TAB_SCROLL_MARGIN_PX,
 } from './index';
 
 describe('computeNextScrollTop', () => {
@@ -266,5 +269,127 @@ describe('computeViewportVisibleLines and computePageScrollTop', () => {
         prevCursorOffsetInPane: 100,
       })
     ).toBe(1500);
+  });
+});
+
+describe('computeNextTabScrollLeft', () => {
+  const baseMetrics = {
+    scrollLeft: 100,
+    scrollWidth: 1000,
+    clientWidth: 400,
+    barLeft: 20, // visible zone with 16px margin is x: 36..404
+    tabLeft: 120,
+    tabRight: 220,
+    scrollMargin: DEFAULT_TAB_SCROLL_MARGIN_PX,
+  };
+
+  it('returns 0 when tabs fit inside container', () => {
+    expect(
+      computeNextTabScrollLeft({
+        ...baseMetrics,
+        scrollLeft: 0,
+        scrollWidth: 350,
+        clientWidth: 400,
+      })
+    ).toBe(0);
+  });
+
+  it('keeps scrollLeft unchanged when active tab is already visible', () => {
+    expect(computeNextTabScrollLeft(baseMetrics)).toBe(100);
+  });
+
+  it('scrolls right with margin when active tab overflows right edge', () => {
+    // visibleRight = 20 + 400 - 16 = 404. tabRight = 450 -> delta = +46 -> 146
+    expect(
+      computeNextTabScrollLeft({
+        ...baseMetrics,
+        tabLeft: 350,
+        tabRight: 450,
+      })
+    ).toBe(146);
+  });
+
+  it('scrolls left with margin when active tab overflows left edge', () => {
+    // visibleLeft = 20 + 16 = 36. tabLeft = 10 -> delta = -26 -> 74
+    expect(
+      computeNextTabScrollLeft({
+        ...baseMetrics,
+        tabLeft: 10,
+        tabRight: 110,
+      })
+    ).toBe(74);
+  });
+
+  it('snaps to 0 for first tab and maxScrollLeft for last tab', () => {
+    expect(
+      computeNextTabScrollLeft({
+        ...baseMetrics,
+        scrollLeft: 30,
+        tabLeft: 18,
+        tabRight: 118,
+        isFirstTab: true,
+      })
+    ).toBe(0);
+
+    // maxScrollLeft = 1000 - 400 = 600. scrollLeft = 580, tabRight = 415 -> raw = 591 (within 16px of 600)
+    expect(
+      computeNextTabScrollLeft({
+        ...baseMetrics,
+        scrollLeft: 580,
+        tabLeft: 315,
+        tabRight: 415,
+        isLastTab: true,
+      })
+    ).toBe(600);
+  });
+
+  it('clamps cleanly when active tab is wider than container', () => {
+    expect(
+      computeNextTabScrollLeft({
+        ...baseMetrics,
+        scrollLeft: 100,
+        clientWidth: 150,
+        tabLeft: 10,
+        tabRight: 230,
+      })
+    ).toBe(90);
+  });
+});
+
+describe('scrollActiveTabIntoView', () => {
+  it('scrolls .tab-btn.active into view when off-screen right or left', () => {
+    const rightTabEl = {
+      getBoundingClientRect: () => ({ left: 380, right: 480 }),
+    } as unknown as HTMLElement;
+    const barRight = {
+      scrollLeft: 50,
+      scrollWidth: 1000,
+      clientWidth: 400,
+      getBoundingClientRect: () => ({ left: 0, right: 400 }),
+      querySelector: (selector: string) =>
+        selector === '.tab-btn.active' ? rightTabEl : null,
+      querySelectorAll: () => [{} as HTMLElement, rightTabEl],
+    } as unknown as HTMLElement;
+
+    scrollActiveTabIntoView(barRight);
+    // visibleRight = 400 - 16 = 384. tabRight = 480 -> delta = +96 -> 146
+    expect(barRight.scrollLeft).toBe(146);
+
+    const leftTabEl = {
+      getBoundingClientRect: () => ({ left: -20, right: 80 }),
+    } as unknown as HTMLElement;
+    const barLeft = {
+      scrollLeft: 100,
+      scrollWidth: 1000,
+      clientWidth: 400,
+      getBoundingClientRect: () => ({ left: 0, right: 400 }),
+      querySelector: (selector: string) =>
+        selector === '.tab-btn.active' ? leftTabEl : null,
+      querySelectorAll: () => [leftTabEl, {} as HTMLElement],
+    } as unknown as HTMLElement;
+
+    scrollActiveTabIntoView(barLeft);
+    // visibleLeft = 16. tabLeft = -20 -> delta = -36 -> 64
+    expect(barLeft.scrollLeft).toBe(64);
   });
 });

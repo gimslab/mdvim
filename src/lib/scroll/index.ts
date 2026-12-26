@@ -189,3 +189,102 @@ export function scrollEditorCursorIntoView(
     editorPaneEl.scrollTop = nextScrollTop;
   }
 }
+
+export const DEFAULT_TAB_SCROLL_MARGIN_PX = 16;
+
+export interface TabScrollMetrics {
+  /** Current scrollLeft of the scrollable tabs bar */
+  scrollLeft: number;
+  /** Total scrollable content width of the tabs bar */
+  scrollWidth: number;
+  /** Visible inner width of the tabs bar */
+  clientWidth: number;
+  /** Left edge of the tabs bar in viewport coordinates (getBoundingClientRect().left) */
+  barLeft: number;
+  /** Left edge of the active tab element in viewport coordinates */
+  tabLeft: number;
+  /** Right edge of the active tab element in viewport coordinates */
+  tabRight: number;
+  /** Whether the active tab is the first tab */
+  isFirstTab?: boolean;
+  /** Whether the active tab is the last tab */
+  isLastTab?: boolean;
+  /** Desired left/right scroll margin in pixels (default: 16) */
+  scrollMargin?: number;
+}
+
+/**
+ * Computes the next `scrollLeft` value for `.tabs-bar` so that the active tab
+ * stays within the visible horizontal viewport with a comfortable margin.
+ */
+export function computeNextTabScrollLeft(m: TabScrollMetrics): number {
+  if (m.clientWidth <= 0 || m.scrollWidth <= m.clientWidth) {
+    return 0;
+  }
+
+  const maxScrollLeft = Math.max(0, m.scrollWidth - m.clientWidth);
+  const desiredMargin = m.scrollMargin ?? DEFAULT_TAB_SCROLL_MARGIN_PX;
+  const tabWidth = Math.max(0, m.tabRight - m.tabLeft);
+  const effectiveMargin = Math.min(
+    desiredMargin,
+    Math.max(0, Math.floor((m.clientWidth - tabWidth) / 2))
+  );
+
+  const visibleLeft = m.barLeft + effectiveMargin;
+  const visibleRight = m.barLeft + m.clientWidth - effectiveMargin;
+
+  let nextScrollLeft = m.scrollLeft;
+
+  if (m.tabLeft < visibleLeft) {
+    nextScrollLeft = m.scrollLeft - (visibleLeft - m.tabLeft);
+    if (m.isFirstTab && nextScrollLeft <= desiredMargin) {
+      nextScrollLeft = 0;
+    }
+  } else if (m.tabRight > visibleRight) {
+    nextScrollLeft = m.scrollLeft + (m.tabRight - visibleRight);
+    if (m.isLastTab && maxScrollLeft - nextScrollLeft <= desiredMargin) {
+      nextScrollLeft = maxScrollLeft;
+    }
+  } else {
+    return m.scrollLeft;
+  }
+
+  return Math.max(0, Math.min(maxScrollLeft, Math.round(nextScrollLeft)));
+}
+
+/**
+ * Measures the active `.tab-btn.active` element inside `tabsBarEl` and updates
+ * `tabsBarEl.scrollLeft` immediately if it falls outside the visible viewport bounds.
+ */
+export function scrollActiveTabIntoView(
+  tabsBarEl: HTMLElement | null | undefined,
+  scrollMargin = DEFAULT_TAB_SCROLL_MARGIN_PX
+): void {
+  if (!tabsBarEl) return;
+
+  const activeTabEl = tabsBarEl.querySelector<HTMLElement>('.tab-btn.active');
+  if (!activeTabEl) return;
+
+  const allTabEls = tabsBarEl.querySelectorAll<HTMLElement>('.tab-btn');
+  const isFirstTab = allTabEls.length > 0 && allTabEls[0] === activeTabEl;
+  const isLastTab = allTabEls.length > 0 && allTabEls[allTabEls.length - 1] === activeTabEl;
+
+  const barRect = tabsBarEl.getBoundingClientRect();
+  const tabRect = activeTabEl.getBoundingClientRect();
+
+  const nextScrollLeft = computeNextTabScrollLeft({
+    scrollLeft: tabsBarEl.scrollLeft,
+    scrollWidth: tabsBarEl.scrollWidth,
+    clientWidth: tabsBarEl.clientWidth,
+    barLeft: barRect.left,
+    tabLeft: tabRect.left,
+    tabRight: tabRect.right,
+    isFirstTab,
+    isLastTab,
+    scrollMargin,
+  });
+
+  if (nextScrollLeft !== tabsBarEl.scrollLeft) {
+    tabsBarEl.scrollLeft = nextScrollLeft;
+  }
+}

@@ -206,7 +206,7 @@ export function createDefaultRegistry(actions: {
       titleKo: '탭: 다음 탭으로 이동',
       titleEn: 'Tab: Next Tab',
       category: 'Tab',
-      defaultShortcut: 'Ctrl+Tab',
+      defaultShortcut: 'Ctrl+Tab / Ctrl+PageDown',
       action: () => actions.nextTab(),
     },
     {
@@ -214,7 +214,7 @@ export function createDefaultRegistry(actions: {
       titleKo: '탭: 이전 탭으로 이동',
       titleEn: 'Tab: Previous Tab',
       category: 'Tab',
-      defaultShortcut: 'Ctrl+Shift+Tab',
+      defaultShortcut: 'Ctrl+Shift+Tab / Ctrl+PageUp',
       action: () => actions.prevTab(),
     },
     {

@@ -231,5 +231,41 @@ describe('createDefaultRegistry', () => {
     }
     expect(calls).toEqual(['copy', 'cut', 'paste', 'delete', 'selectAll']);
   });
+
+  it('registers tab.next and tab.prev with Ctrl+PageDown and Ctrl+PageUp shortcuts', async () => {
+    const calls: string[] = [];
+    const reg = createDefaultRegistry({
+      toggleViewMode: () => {},
+      switchViewMode: () => {},
+      toggleBold: () => {},
+      toggleItalic: () => {},
+      toggleCode: () => {},
+      newTab: () => {},
+      nextTab: () => { calls.push('next'); },
+      prevTab: () => { calls.push('prev'); },
+      closeActiveTab: () => {},
+      toggleInspector: () => {},
+    });
+
+    const ctx: CommandContext = {
+      activeTab: {
+        id: 'tab-1',
+        title: 'test.md',
+        viewMode: 'rendered',
+        rawMarkdown: '# Hi',
+        dirty: false,
+      },
+      cursor: { row: 0, col: 0 },
+      mode: 'n',
+      tabsCount: 2,
+      activeTabIndex: 0,
+    };
+
+    expect(reg.get('tab.next')?.defaultShortcut).toBe('Ctrl+Tab / Ctrl+PageDown');
+    expect(reg.get('tab.prev')?.defaultShortcut).toBe('Ctrl+Shift+Tab / Ctrl+PageUp');
+    await reg.execute('tab.next', ctx);
+    await reg.execute('tab.prev', ctx);
+    expect(calls).toEqual(['next', 'prev']);
+  });
 });
 

@@ -59,6 +59,7 @@
   } from './lib/mouse';
   import {
     scrollEditorCursorIntoView,
+    scrollActiveTabIntoView,
     computeViewportVisibleLines,
     measureCursorOffsetInPane,
   } from './lib/scroll';
@@ -247,6 +248,7 @@
   let preeditText = $state('');
   let imeInputEl: HTMLTextAreaElement | undefined = $state();
   let editorPaneEl: HTMLElement | undefined = $state();
+  let tabsBarEl: HTMLElement | undefined = $state();
   let lastSyncedViewportLines = 0;
   let pendingPageScrollOffset: number | null = null;
 
@@ -300,6 +302,15 @@
     if (isVisualMode(mode)) return msg.visualMode;
     if (isCmdlineMode(mode)) return msg.commandMode;
     return msg.normalMode;
+  }
+
+  function handleTabsBarWheel(e: WheelEvent) {
+    if (e.ctrlKey || e.metaKey || !tabsBarEl) return;
+    if (tabsBarEl.scrollWidth <= tabsBarEl.clientWidth) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && e.deltaY !== 0) {
+      e.preventDefault();
+      tabsBarEl.scrollLeft += e.deltaY;
+    }
   }
 
   function saveCurrentTabViewportState() {
@@ -448,7 +459,39 @@
     return segments;
   }
 
-  async function loadTabIntoNvim(tab: TabDoc, row = 0, col = 0, restoreScrollTop?: number) {
+  async function loadTabIntoNvim(
+    tab: TabDoc,
+    row = 0,
+    col = 0,
+    restoreScrollTop?: number,
+    forceReload = false
+  ) {
+    contextMenu = null;
+    returnToInsertAfterVisual = false;
+    lastClickPastLineEnd = false;
+    const targetLines =
+      tab.viewMode === 'rendered'
+        ? projectLines(tab.mdModel)
+        : serializeMarkdown(tab.mdModel).split('\n');
+    const st = await invoke<NvimState>('nvim_switch_tab', {
+      tabId: tab.id,
+      lines: targetLines,
+      cursorRow: row,
+      cursorColChar: col,
+      forceReload,
+    });
+    nvimState = st;
+    tab.cursorRow = st.cursor_row;
+    tab.cursorCol = st.cursor_col_char;
+    await tick();
+    if (editorPaneEl && restoreScrollTop !== undefined) {
+      editorPaneEl.scrollTop = restoreScrollTop;
+    }
+    scrollCursorIntoView();
+    imeInputEl?.focus();
+  }
+
+  async function syncTabBufferInPlace(tab: TabDoc, row = 0, col = 0) {
     contextMenu = null;
     returnToInsertAfterVisual = false;
     lastClickPastLineEnd = false;
@@ -465,9 +508,6 @@
     tab.cursorRow = st.cursor_row;
     tab.cursorCol = st.cursor_col_char;
     await tick();
-    if (editorPaneEl && restoreScrollTop !== undefined) {
-      editorPaneEl.scrollTop = restoreScrollTop;
-    }
     scrollCursorIntoView();
     imeInputEl?.focus();
   }
@@ -821,7 +861,7 @@
     const fullMd = serializeMarkdown(tab.mdModel);
     tab.mdModel = parseMarkdown(fullMd);
     tab.viewMode = targetMode;
-    await loadTabIntoNvim(tab, nvimState.cursor_row, nvimState.cursor_col_char);
+    await loadTabIntoNvim(tab, nvimState.cursor_row, nvimState.cursor_col_char, undefined, true);
   }
 
   function toggleSpanStyleUnderCursor(styleKey: 'b' | 'i' | 's' | 'code') {
@@ -900,7 +940,7 @@
     scheduleDebouncedAutoSave(tab);
     tab.mdModel = [...tab.mdModel];
     linkDialog = null;
-    await loadTabIntoNvim(tab, d.row, Math.min(d.start, Math.max(0, chars.length ? d.start + chars.length - 1 : d.start)));
+    await syncTabBufferInPlace(tab, d.row, Math.min(d.start, Math.max(0, chars.length ? d.start + chars.length - 1 : d.start)));
   }
 
   /** Toggles the current line between rendered and raw markdown source (rendered view only). */
@@ -1010,7 +1050,7 @@
     tab.mdModel = [...tab.mdModel];
 
     if (bufferNeedsSync) {
-      await loadTabIntoNvim(tab, nvimState.cursor_row, newCursorCol);
+      await syncTabBufferInPlace(tab, nvimState.cursor_row, newCursorCol);
     }
   }
 
@@ -1144,6 +1184,7 @@
 
     let firstTargetIdx = -1;
     let firstEntry: CliFileEntry | null = null;
+    let replacedTabId: string | null = null;
 
     for (let i = 0; i < entries.length; i++) {
       const f = entries[i];
@@ -1212,6 +1253,7 @@
           current.title.startsWith('untitled'));
 
       if (canReplaceUntouched && i === 0) {
+        replacedTabId = tabs[0]?.id ?? null;
         tabs[0] = newTab;
         if (firstTargetIdx < 0) {
           firstTargetIdx = 0;
@@ -1230,6 +1272,9 @@
       activeTabIndex = firstTargetIdx;
       const active = tabs[activeTabIndex];
       await loadTabIntoNvim(active, active.cursorRow ?? 0, active.cursorCol ?? 0, 0);
+      if (replacedTabId && replacedTabId !== active.id) {
+        await invoke('nvim_close_tab', { tabId: replacedTabId }).catch(() => {});
+      }
       if (firstEntry && firstEntry.commands && firstEntry.commands.length > 0) {
         await runStartupCommands(firstEntry.commands);
       }
@@ -1291,13 +1336,17 @@
       tabs[0].cursorRow = 0;
       tabs[0].cursorCol = 0;
       tabs[0].scrollTop = 0;
-      await loadTabIntoNvim(tabs[0], 0, 0, 0);
+      await loadTabIntoNvim(tabs[0], 0, 0, 0, true);
       return;
     }
+    const closedTabId = tabToClose?.id;
     tabs.splice(activeTabIndex, 1);
     activeTabIndex = Math.min(activeTabIndex, tabs.length - 1);
     const active = tabs[activeTabIndex];
     await loadTabIntoNvim(active, active.cursorRow ?? 0, active.cursorCol ?? 0, active.scrollTop ?? 0);
+    if (closedTabId && closedTabId !== active.id) {
+      await invoke('nvim_close_tab', { tabId: closedTabId }).catch(() => {});
+    }
   }
 
   async function executeExCommand(rawCmd: string) {
@@ -1425,6 +1474,7 @@
         conflictContent: null,
       };
 
+      const replacedTabId = isCleanUntitled ? current.id : null;
       if (isCleanUntitled) {
         tabs[activeTabIndex] = newDoc;
       } else {
@@ -1434,6 +1484,9 @@
       }
 
       await loadTabIntoNvim(tabs[activeTabIndex], 0, 0, 0);
+      if (replacedTabId && replacedTabId !== tabs[activeTabIndex].id) {
+        await invoke('nvim_close_tab', { tabId: replacedTabId }).catch(() => {});
+      }
       await refreshRecentFileCommands();
     } catch (err) {
       console.error('Failed to open file:', err);
@@ -1594,7 +1647,7 @@
           tab.mdModel = parseMarkdown(res.content);
           tab.conflictContent = null;
           if (i === activeTabIndex) {
-            await loadTabIntoNvim(tab, nvimState.cursor_row, nvimState.cursor_col_char);
+            await loadTabIntoNvim(tab, nvimState.cursor_row, nvimState.cursor_col_char, undefined, true);
           }
         } else {
           // Conflict: tab has unsaved local edits AND external file changed
@@ -1624,7 +1677,7 @@
     tab.diskContent = newContent;
     tab.conflictContent = null;
     tab.dirty = false;
-    await loadTabIntoNvim(tab, nvimState.cursor_row, nvimState.cursor_col_char);
+    await loadTabIntoNvim(tab, nvimState.cursor_row, nvimState.cursor_col_char, undefined, true);
   }
 
   async function keepLocalChanges() {
@@ -2714,11 +2767,13 @@
     }, 1500);
 
     let resizeObserver: ResizeObserver | undefined;
-    if (typeof ResizeObserver !== 'undefined' && editorPaneEl) {
+    if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
         syncViewportLines();
+        scrollActiveTabIntoView(tabsBarEl);
       });
-      resizeObserver.observe(editorPaneEl);
+      if (editorPaneEl) resizeObserver.observe(editorPaneEl);
+      if (tabsBarEl) resizeObserver.observe(tabsBarEl);
     }
     syncViewportLines();
 
@@ -2767,6 +2822,16 @@
     scrollCursorIntoView();
   });
 
+  // Keep active tab scrolled into view inside .tabs-bar whenever selection, tabs, or toolbar visibility changes
+  $effect(() => {
+    void activeTabIndex;
+    void tabs.length;
+    void activeTab?.id;
+    void activeTab?.title;
+    void config.showToolbar;
+    tick().then(() => scrollActiveTabIntoView(tabsBarEl));
+  });
+
   // Continuously report current state to backend IPC cache
   $effect(() => {
     if (!appInitialized) return;
@@ -2811,9 +2876,10 @@
 
 <div class="app-shell">
   <header class="topbar">
-    <div class="tabs-bar">
+    <div class="tabs-bar" bind:this={tabsBarEl} onwheel={handleTabsBarWheel}>
       {#each tabs as tab, idx (tab.id)}
         <button
+          type="button"
           class="tab-btn {idx === activeTabIndex ? 'active' : ''}"
           title={tab.path ?? tab.title}
           onclick={() => selectTab(idx)}
@@ -2821,7 +2887,7 @@
           {tab.title}{tab.readonly ? ' [RO]' : ''}{tab.dirty ? ' •' : ''}
         </button>
       {/each}
-      <button class="tab-add-btn" onclick={addNewTab}>{msg.newTab}</button>
+      <button type="button" class="tab-add-btn" onclick={addNewTab}>{msg.newTab}</button>
     </div>
 
     {#if config.showToolbar}
@@ -3073,24 +3139,14 @@
     min-width: 0;
     overflow-x: auto;
     overflow-y: hidden;
-    --scrollbar-thumb: #71717a;
-    --scrollbar-track: transparent;
-    scrollbar-width: thin;
-    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    scrollbar-width: none;
+    scroll-padding-inline: 16px;
   }
-  @supports not (scrollbar-color: auto) {
-    .tabs-bar {
-      scrollbar-width: auto;
-    }
+  @supports not (scrollbar-width: none) {
     .tabs-bar::-webkit-scrollbar {
-      height: 4px;
-    }
-    .tabs-bar::-webkit-scrollbar-thumb {
-      background: var(--scrollbar-thumb);
-      border-radius: 2px;
-    }
-    .tabs-bar::-webkit-scrollbar-track {
-      background: var(--scrollbar-track);
+      display: none;
+      width: 0;
+      height: 0;
     }
   }
   .tab-btn,
