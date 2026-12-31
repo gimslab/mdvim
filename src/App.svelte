@@ -34,6 +34,10 @@
     rawColToRenderedCol,
     computeListLayout,
     computeTableLayout,
+    computeHtmlBlockLayout,
+    findHtmlBlockRange,
+    resolveHtmlSkipRow,
+    isBlockedKeyOnRenderedHtml,
     resolveTableSeparatorSkipRow,
     snapTableNormalCursorCol,
     formatInlineTitle,
@@ -43,6 +47,7 @@
     type LineListMeta,
     type LineTableMeta,
   } from './lib/projection';
+  import { renderHtmlBlockWithCursor } from './lib/html/sanitize';
   import {
     isVisualMode,
     toVisualKind,
@@ -234,6 +239,15 @@
   let renderedTableLayout = $derived(
     activeTab.viewMode === 'rendered' ? computeTableLayout(activeTab.mdModel) : []
   );
+  let renderedHtmlBlockLayout = $derived(
+    activeTab.viewMode === 'rendered' ? computeHtmlBlockLayout(activeTab.mdModel) : []
+  );
+
+  function isOnRenderedHtmlBlock(rowIdx = nvimState.cursor_row): boolean {
+    const tab = tabs[activeTabIndex];
+    if (!tab || tab.viewMode !== 'rendered') return false;
+    return Boolean(renderedHtmlBlockLayout[rowIdx] && !tab.mdModel[rowIdx]?.revealed);
+  }
   let inlineTitle = $derived(
     activeTab.viewMode === 'rendered' && config.showInlineTitle
       ? formatInlineTitle(activeTab.title, activeTab.isStdin)
@@ -683,9 +697,10 @@
           if (pendingExCommand && !state.ex_command) state.ex_command = pendingExCommand;
         }
 
-        // Skip collapsed separator rows and pipe delimiters seamlessly while navigating tables
+        // Skip collapsed separator rows, pipe delimiters, and non-visible HTML tag-only rows seamlessly
         if (!updatedModel[state.cursor_row]?.revealed) {
           const tableLayout = computeTableLayout(updatedModel);
+          const htmlLayout = computeHtmlBlockLayout(updatedModel);
           let targetRow = state.cursor_row;
           let targetCol = state.cursor_col_char;
 
@@ -696,6 +711,28 @@
             ) {
               targetRow = resolveTableSeparatorSkipRow(
                 tableLayout,
+                prevRow,
+                targetRow,
+                state.lines.length
+              );
+            }
+          }
+
+          if (htmlLayout[targetRow]) {
+            if (state.mode.startsWith('i') || state.mode.startsWith('R')) {
+              state = await invoke<NvimState>('nvim_input', { keys: '<Esc>' });
+              if (pendingLastYank && !state.last_yank) state.last_yank = pendingLastYank;
+              if (pendingExCommand && !state.ex_command) state.ex_command = pendingExCommand;
+              targetRow = state.cursor_row;
+              targetCol = state.cursor_col_char;
+            }
+            if (
+              state.mode === 'n' ||
+              (state.mode.startsWith('i') && !bufferChangedInStep && prevRow !== targetRow)
+            ) {
+              targetRow = resolveHtmlSkipRow(
+                htmlLayout,
+                updatedModel,
                 prevRow,
                 targetRow,
                 state.lines.length
@@ -774,6 +811,9 @@
   }
 
   function sendNvimKeys(keys: string) {
+    if (isOnRenderedHtmlBlock() && isBlockedKeyOnRenderedHtml(keys, nvimState.mode)) {
+      return Promise.resolve();
+    }
     return enqueueRpc(async () => {
       const st = await invoke<NvimState>('nvim_input', { keys });
       await syncFromNvimState(st);
@@ -781,6 +821,7 @@
   }
 
   function sendNvimPaste(text: string) {
+    if (isOnRenderedHtmlBlock()) return Promise.resolve();
     return enqueueRpc(async () => {
       const st = await invoke<NvimState>('nvim_paste_text', { text });
       await syncFromNvimState(st);
@@ -1010,7 +1051,7 @@
     beforeCursorHint?: boolean
   ): Promise<void> {
     const tab = tabs[activeTabIndex];
-    if (!tab || tab.readonly) return;
+    if (!tab || tab.readonly || isOnRenderedHtmlBlock()) return;
     await commitImeDirect();
     const raw = await invoke<string>('app_clipboard_read', {
       selection: source,
@@ -1055,7 +1096,7 @@
 
   function toggleSpanStyleUnderCursor(styleKey: 'b' | 'i' | 's' | 'code') {
     const tab = tabs[activeTabIndex];
-    if (tab.viewMode !== 'rendered') return;
+    if (tab.viewMode !== 'rendered' || isOnRenderedHtmlBlock()) return;
     const row = tab.mdModel[nvimState.cursor_row];
     if (!row || !row.chars[nvimState.cursor_col_char]) return;
     let s = nvimState.cursor_col_char;
@@ -1080,7 +1121,7 @@
 
   function openLinkDialog() {
     const tab = tabs[activeTabIndex];
-    if (tab.viewMode !== 'rendered') return;
+    if (tab.viewMode !== 'rendered' || isOnRenderedHtmlBlock()) return;
     const row = tab.mdModel[nvimState.cursor_row];
     if (!row) return;
     const col = Math.min(nvimState.cursor_col_char, Math.max(0, row.chars.length - 1));
@@ -1132,7 +1173,17 @@
     await syncTabBufferInPlace(tab, d.row, Math.min(d.start, Math.max(0, chars.length ? d.start + chars.length - 1 : d.start)));
   }
 
-  /** Toggles the current line between rendered and raw markdown source (rendered view only). */
+  function handleHtmlBlockClick(e: MouseEvent) {
+    const targetEl = e.target instanceof Element ? e.target : null;
+    const anchor = targetEl?.closest('a[href]') as HTMLAnchorElement | null;
+    if (!anchor) return;
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) {
+      handleSegmentClick(e, anchor.getAttribute('href') ?? undefined);
+    }
+  }
+
+  /** Toggles the current line (or enclosing HTML block) between rendered and raw markdown source (rendered view only). */
   function toggleRevealLine() {
     const tab = tabs[activeTabIndex];
     if (tab.viewMode !== 'rendered') return Promise.resolve();
@@ -1140,21 +1191,40 @@
       const rowIdx = nvimState.cursor_row;
       const row = tab.mdModel[rowIdx];
       if (!row) return;
-      let newRow: ProjectedLine;
+      const htmlRange = findHtmlBlockRange(tab.mdModel, rowIdx);
+      const model = [...tab.mdModel];
+      let targetRow = rowIdx;
       let newCol: number;
-      if (row.revealed) {
-        newRow = parseLine(serializeLine(row));
+      if (htmlRange) {
+        const isCurrentlyRevealed = Boolean(row.revealed);
+        for (let r = htmlRange.startRow; r <= htmlRange.endRow; r++) {
+          const line = model[r];
+          if (!line) continue;
+          model[r] = isCurrentlyRevealed ? parseLine(serializeLine(line)) : revealLine(line);
+        }
+        if (isCurrentlyRevealed) {
+          targetRow = resolveHtmlSkipRow(
+            computeHtmlBlockLayout(model),
+            model,
+            rowIdx,
+            rowIdx,
+            model.length
+          );
+        }
+        newCol = isCurrentlyRevealed
+          ? rawColToRenderedCol(row.chars.map((x) => x.c).join(''), nvimState.cursor_col_char)
+          : renderedColToRawCol(row, nvimState.cursor_col_char);
+      } else if (row.revealed) {
+        model[rowIdx] = parseLine(serializeLine(row));
         newCol = rawColToRenderedCol(row.chars.map((x) => x.c).join(''), nvimState.cursor_col_char);
       } else {
-        newRow = revealLine(row);
+        model[rowIdx] = revealLine(row);
         newCol = renderedColToRawCol(row, nvimState.cursor_col_char);
       }
-      const model = [...tab.mdModel];
-      model[rowIdx] = newRow;
       tab.mdModel = model;
       nvimState = await invoke<NvimState>('nvim_set_buffer', {
         lines: projectLines(model),
-        cursorRow: rowIdx,
+        cursorRow: targetRow,
         cursorColChar: newCol,
       });
       tab.cursorRow = nvimState.cursor_row;
@@ -1166,14 +1236,22 @@
   }
 
   /**
-   * Ctrl+M: in Insert mode just toggles raw source for the current line.
+   * Ctrl+M: in Insert mode just toggles raw source for the current line
+   * (and exits Insert mode when collapsing an HTML block back to rendered view).
    * Outside Insert mode it first reveals the raw line (if not already) and then enters Insert mode.
    */
   async function revealLineCommand() {
     const tab = tabs[activeTabIndex];
     if (tab.viewMode !== 'rendered') return;
     if (isInsertMode(nvimState.mode)) {
+      const wasRevealedHtml = Boolean(
+        findHtmlBlockRange(tab.mdModel, nvimState.cursor_row) &&
+        tab.mdModel[nvimState.cursor_row]?.revealed
+      );
       await toggleRevealLine();
+      if (wasRevealedHtml) {
+        await sendNvimKeys('<Esc>');
+      }
       return;
     }
     if (isVisualMode(nvimState.mode) || isSelectMode(nvimState.mode)) await sendNvimKeys('<Esc>');
@@ -1199,6 +1277,7 @@
 
   async function toggleCheckboxOnLine(rowIdx: number) {
     const tab = tabs[activeTabIndex];
+    if (isOnRenderedHtmlBlock(rowIdx)) return;
     let line = tab.mdModel[rowIdx];
     if (!line) return;
 
@@ -2251,7 +2330,8 @@
     const targetEl = e.target instanceof Element ? e.target : null;
     if (!targetEl || !editorPaneEl) return;
     if (targetEl.closest('.task-checkbox') || targetEl.closest('.inline-title')) return;
-    if ((e.ctrlKey || e.metaKey) && targetEl.closest('.link-run[data-href]')) return;
+    if (targetEl.closest('.html-block-preview summary')) return;
+    if ((e.ctrlKey || e.metaKey) && (targetEl.closest('.link-run[data-href]') || targetEl.closest('.html-block-preview a[href]'))) return;
 
     if (e.button === 1) {
       e.preventDefault();
@@ -3249,6 +3329,30 @@
       <div class="lines-container">
         {#each nvimState.lines as lineText, rowIdx}
           {@const modelLine = activeTab.mdModel[rowIdx]}
+          {@const htmlMeta = renderedHtmlBlockLayout[rowIdx] ?? null}
+          {#if htmlMeta && htmlMeta.role === 'continuation'}
+            <div class="line html-block-continuation" data-row={rowIdx}></div>
+          {:else if htmlMeta && htmlMeta.role === 'start'}
+            {@const isHtmlCursorInside = nvimState.cursor_row >= htmlMeta.startRow && nvimState.cursor_row <= htmlMeta.endRow}
+            {@const htmlRelRow = isHtmlCursorInside ? nvimState.cursor_row - htmlMeta.startRow : null}
+            {@const htmlBlockLines = htmlMeta.endRow - htmlMeta.startRow + 1}
+            {@const htmlRender = renderHtmlBlockWithCursor(htmlMeta.rawHtml, htmlRelRow, nvimState.cursor_col_char, isInsertMode(nvimState.mode))}
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+            <div
+              class="line html-block-preview {isHtmlCursorInside ? 'html-block-active' : ''}"
+              data-row={rowIdx}
+              onclick={handleHtmlBlockClick}
+            >
+              {#if htmlRender.html.trim().length > 0}
+                <div class="html-block-body">{@html htmlRender.html}</div>
+              {:else}
+                <div class="html-block-comment-placeholder">HTML comment (Ctrl+M)</div>
+              {/if}
+              {#if isHtmlCursorInside}
+                <span class="html-block-badge" aria-hidden="true">{htmlBlockLines > 1 && htmlRelRow !== null ? `HTML ${htmlRelRow + 1}/${htmlBlockLines} · Ctrl+M` : 'HTML · Ctrl+M'}</span>
+              {/if}
+            </div>
+          {:else}
           {@const listMeta = renderedListLayout[rowIdx] ?? null}
           {@const tableMeta = renderedTableLayout[rowIdx] ?? null}
           {@const separatorCollapsed = Boolean(tableMeta && tableMeta.role === 'separator' && !(rowIdx === nvimState.cursor_row && isInsertMode(nvimState.mode)))}
@@ -3259,6 +3363,7 @@
             data-row={rowIdx}
             style={listMeta ? `--list-depth: ${listMeta.depth};` : tableMeta && tableMeta.role !== 'separator' ? `--table-cols: ${tableMeta.colCount}; --table-template: ${tableMeta.colWeights.map((w) => `minmax(64px, ${w}fr)`).join(' ')};` : undefined}
           >{#if isHr}<span class="hr-bar {rowIdx === nvimState.cursor_row ? 'hr-active' : ''}"></span>{:else if tableMeta && tableMeta.role !== 'separator'}{@const cellSegmentsList = buildTableCellSegments(segments, tableMeta, rowIdx)}{#each cellSegmentsList as cellSegs, cellIdx}<span class="table-cell align-{tableMeta.alignments[cellIdx] ?? 'left'}" data-cell-idx={cellIdx}>{#if cellSegs.length === 0}<span class="table-cell-empty" data-placeholder="1">{'\u00A0'}</span>{:else}{#each cellSegs as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}{/if}</span>{/each}{:else if tableMeta && tableMeta.role === 'separator'}<span class="table-separator-inner">{#each segments as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}</span>{:else if listMeta}{#each range(listMeta.depth) as guideIdx}<span class="indent-guide" style="--guide-level: {guideIdx};" aria-hidden="true"></span>{/each}{#if listMeta.kind === 'task'}<span class="list-marker task-marker"><input type="checkbox" class="task-checkbox" tabindex="-1" checked={Boolean(listMeta.checked)} onchange={() => toggleCheckboxOnLine(rowIdx)} /></span>{:else if listMeta.kind === 'ol'}<span class="list-marker ol-marker" aria-hidden="true">{listMeta.marker}</span>{:else}<span class="list-marker ul-marker" aria-hidden="true">•</span>{/if}<span class="line-content">{#each segments as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}</span>{:else}{#each segments as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}{/if}</div>
+          {/if}
         {/each}
       </div>
     </main>
@@ -3733,6 +3838,111 @@
     color: #2563eb;
     text-decoration: underline;
     cursor: pointer;
+  }
+  .html-block-continuation {
+    display: none;
+  }
+  .html-block-preview {
+    position: relative;
+    white-space: normal;
+    border-radius: 6px;
+    padding: 4px 8px;
+    transition: background-color 120ms ease, outline-color 120ms ease;
+    outline: 1px solid transparent;
+  }
+  .html-block-preview.html-block-active {
+    background: rgba(37, 99, 235, 0.05);
+    outline-color: rgba(37, 99, 235, 0.35);
+  }
+  .html-block-body :global(.html-cursor-char.cursor-block) {
+    background: var(--cursor-block-bg, #2563eb);
+    color: var(--cursor-block-fg, #ffffff);
+    border-radius: 2px;
+    text-decoration: none;
+  }
+  .html-block-body :global(.html-cursor-char.cursor-bar) {
+    border-left: 2px solid var(--cursor-bar-color, #2563eb);
+    margin-left: -1px;
+  }
+  .html-block-badge {
+    position: absolute;
+    top: 2px;
+    right: 6px;
+    font-family: 'D2Coding ligature', 'D2Coding', 'JetBrains Mono', monospace;
+    font-size: 11px;
+    line-height: 1.4;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(37, 99, 235, 0.12);
+    color: #1d4ed8;
+    pointer-events: none;
+    user-select: none;
+  }
+  .html-block-comment-placeholder {
+    font-family: 'D2Coding ligature', 'D2Coding', 'JetBrains Mono', monospace;
+    font-size: 0.85em;
+    color: #94a3b8;
+    font-style: italic;
+  }
+  .html-block-body :global(p) {
+    margin: 0.25em 0;
+  }
+  .html-block-body :global([align="center"]) {
+    text-align: center;
+  }
+  .html-block-body :global([align="right"]) {
+    text-align: right;
+  }
+  .html-block-body :global([align="left"]) {
+    text-align: left;
+  }
+  .html-block-body :global(a) {
+    color: #2563eb;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .html-block-body :global(strong),
+  .html-block-body :global(b) {
+    font-weight: 700;
+  }
+  .html-block-body :global(code) {
+    font-family: 'D2Coding ligature', 'D2Coding', 'JetBrains Mono', monospace;
+    background: rgba(148, 163, 184, 0.18);
+    padding: 0.1em 0.35em;
+    border-radius: 4px;
+    font-size: 0.9em;
+  }
+  .html-block-body :global(kbd) {
+    font-family: 'D2Coding ligature', 'D2Coding', 'JetBrains Mono', monospace;
+    font-size: 0.85em;
+    padding: 1px 5px;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    background: #f8fafc;
+  }
+  .html-block-body :global(details) {
+    margin: 0.25em 0;
+    padding: 4px 8px;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+  }
+  .html-block-body :global(summary) {
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .html-block-body :global(img) {
+    max-width: 100%;
+    height: auto;
+    vertical-align: middle;
+  }
+  .html-block-body :global(table) {
+    border-collapse: collapse;
+    margin: 0.35em 0;
+  }
+  .html-block-body :global(th),
+  .html-block-body :global(td) {
+    border: 1px solid #cbd5e1;
+    padding: 4px 10px;
   }
   .link-overlay {
     position: fixed;

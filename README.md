@@ -34,7 +34,8 @@
 - **Instant Single-Pane Code View ↔ WYSIWYG Rendered View (`Ctrl+E`)**: Perform Vim motions directly as displayed even in a clean WYSIWYG state with raw Markdown syntax hidden.
 - **Instant Markdown Projection & List Auto-Continuation**: In rendered view, typing `# Heading`, `**bold**`, `*italic*`, `~~strikethrough~~`, `` `code` ``, or `- [ ] task` and moving lines or pressing `Esc` immediately renders WYSIWYG formatting; pressing `Enter` on lists (`-`, `1.`, `- [ ]`) or blockquotes (`>`) automatically continues the prefix on the next line.
 - **Link Support**: `[text](url)` renders as a blue underlined link and opens in your browser with `Ctrl+Click`. Edit or insert links via "Format: Edit / Insert Link" in the Command Palette.
-- **Reveal Raw Markdown on Current Line (`Ctrl+M`)**: Switch only the cursor line to raw Markdown in rendered view. Pressing it in Normal mode reveals raw syntax and enters Insert mode automatically; moving to another line restores rendered display.
+- **Reveal Raw Source on Current Line / HTML Block (`Ctrl+M`)**: Switch the cursor line (or an entire HTML block) to raw Markdown/HTML source in rendered view. Pressing it in Normal mode reveals raw syntax and enters Insert mode automatically; moving to another line or outside the block restores rendered display.
+- **Safe CommonMark HTML Block Rendering**: Renders CommonMark 4.6 raw HTML blocks (such as `<p align="center">`, `<details>`, `<table>`, `<a>`) through a zero-dependency allowlist sanitizer. Rendered blocks are strictly read-only, display a visual cursor on visible text during navigation, and automatically skip non-visible tag-only lines (`<p>`, `</p>`, etc.). Pressing `Ctrl+M` reveals the entire HTML block for editing, and pressing `Ctrl+M` again collapses it back to rendered view in Normal mode (`Ctrl+Click` opens links).
 - **Rich Yank & Paste**: Copying (`yy`, `yw`), cutting (`dd`, `dw`), and pasting (`p`) in rendered view preserves both inline formatting (`**bold**`, `*italic*`, `~~strikethrough~~`, inline code, etc.) and block formatting.
 - **Seamless CJK / Korean IME Support**: Provides inline preedit rendering during Korean IME composition on WebKitGTK / macOS / Windows, and cleanly commits composition and returns to Normal mode on `Esc`.
 - **Multi-Tab, Auto-Save & External File Watching**:
@@ -259,7 +260,7 @@ Once built, packages are generated in the following directories per OS:
 | `Ctrl + S` | Always (`always`) | Save current file |
 | `Ctrl + Shift + S` | Always (`always`) | Save As |
 | `Ctrl + L` | Always (`always`) | Toggle **Checkbox (`- [ ]` ⟷ `- [x]`)** on current line (converts plain/list lines into checkboxes) |
-| `Ctrl + M` | Always (`always`) | **Reveal / Edit Raw Markdown** on current line (rendered view only). In Normal mode, reveals raw syntax and enters Insert mode; in Insert mode, toggles raw ⟷ rendered. Automatically reverts when leaving the line |
+| `Ctrl + M` | Always (`always`) | **Reveal / Edit Raw Source** on current line or entire HTML block (rendered view only). In Normal mode, reveals raw syntax and enters Insert mode; in Insert mode, toggles raw ⟷ rendered. Automatically reverts when leaving the line/block |
 | `Ctrl + B` | Insert (`insert`) | Toggle **bold (`**bold**`)** on word under cursor |
 | `Ctrl + I` | Insert (`insert`) | Toggle *italic (`*italic*`)* on word under cursor |
 | `Ctrl + D` | Insert (`insert`) | Toggle ~~strikethrough (`~~strikethrough~~`)~~ on word under cursor |

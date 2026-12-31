@@ -123,7 +123,8 @@
 - [x] **링크 (`[text](url)`)**:
   - [x] 렌더링 뷰 인라인 링크 표시 및 `Ctrl+클릭`으로 브라우저 열기
   - [x] 커맨드(`format.editLink`, 기본 단축키 없음) 팝업으로 링크 텍스트/URL 편집
-- [x] **현재 줄 원본 보기 토글** (`Ctrl+M`, `edit.revealLine`; Normal 모드에서는 Insert 진입 동반): 렌더링 뷰에서 커서 줄만 마크다운 원본으로 표시, 줄을 떠나면 자동 복귀
+- [x] **현재 줄 / HTML 블록 원본 보기 토글** (`Ctrl+M`, `edit.revealLine`; Normal 모드에서는 Insert 진입 동반): 렌더링 뷰에서 커서 줄(또는 HTML 블록 전체)을 원본으로 표시, 줄/블록을 떠나면 자동 복귀
+- [x] **CommonMark 4.6 HTML 블록 렌더링**: `<p align="center">`, `<details>`, `<table>`, `<a>` 등 원시 HTML 블록을 zero-dependency allowlist sanitizer로 안전 렌더링(가시 텍스트 위 커서 표시, 태그 전용 줄 자동 건너뛰기, 렌더링 상태 읽기 전용 보호, `Ctrl+M` 블록 전체 원문 편집 및 복귀 시 Normal 모드 전환, `Ctrl+클릭` 링크 열기)
 - [ ] **이미지 (`![alt](src)`)**:
   - [ ] 로컬/원격 이미지 렌더링 뷰 인라인 표시 및 경로/대체 텍스트 편집 팝업
   - [ ] **클립보드 이미지 붙여넣기**: 이미지를 붙여넣으면 문서 폴더(또는 `./assets/`)에 저장 후 상대 경로 마크다운 자동 삽입

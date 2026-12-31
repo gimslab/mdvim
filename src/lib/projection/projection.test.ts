@@ -7,6 +7,10 @@ import {
   applyProjected,
   reparseCompletedLines,
   computeTableLayout,
+  computeHtmlBlockLayout,
+  findHtmlBlockRange,
+  resolveHtmlSkipRow,
+  isBlockedKeyOnRenderedHtml,
   resolveTableSeparatorSkipRow,
   snapTableNormalCursorCol,
   isMarkdownFileName,
@@ -565,6 +569,203 @@ describe('paste and blockwise projection helpers', () => {
     expect(defaultViewModeForFile('/tmp/COMMIT_EDITMSG')).toBe('code');
     expect(defaultViewModeForFile(null, true)).toBe('rendered');
     expect(defaultViewModeForFile('', false)).toBe('rendered');
+  });
+
+  it('detects multiline and single-line CommonMark 4.6 HTML blocks and ignores fenced code blocks', () => {
+    const src = [
+      '# Title',
+      '<p align="center">',
+      '  <strong>English</strong> | <a href="./README.ko.md">한국어</a>',
+      '</p>',
+      '',
+      '<p>Single line</p>',
+      '',
+      '```html',
+      '<div class="ignored">',
+      '  not an html block',
+      '</div>',
+      '```',
+      '',
+      '<details>',
+      '  <summary>More</summary>',
+      '  <p>Body</p>',
+      '</details>',
+    ].join('\n');
+
+    const model = parseMarkdown(src);
+    const layout = computeHtmlBlockLayout(model);
+
+    expect(layout[0]).toBeNull();
+    expect(layout[1]).toEqual({
+      startRow: 1,
+      endRow: 3,
+      role: 'start',
+      rawHtml: '<p align="center">\n  <strong>English</strong> | <a href="./README.ko.md">한국어</a>\n</p>',
+    });
+    expect(layout[2]?.role).toBe('continuation');
+    expect(layout[3]?.role).toBe('continuation');
+    expect(layout[4]).toBeNull();
+    expect(layout[5]).toEqual({
+      startRow: 5,
+      endRow: 5,
+      role: 'start',
+      rawHtml: '<p>Single line</p>',
+    });
+
+    // Fenced code block HTML must be ignored
+    expect(layout[8]).toBeNull();
+    expect(layout[9]).toBeNull();
+    expect(layout[10]).toBeNull();
+
+    // Details block
+    expect(layout[13]?.role).toBe('start');
+    expect(layout[13]?.startRow).toBe(13);
+    expect(layout[13]?.endRow).toBe(16);
+    expect(layout[14]?.role).toBe('continuation');
+    expect(layout[16]?.role).toBe('continuation');
+
+    // Original raw HTML is preserved identically
+    expect(serializeMarkdown(model)).toBe(src);
+  });
+
+  it('hides HTML preview when any line in the block is revealed, while findHtmlBlockRange still locates the block', () => {
+    const src = [
+      '<p align="center">',
+      '  <strong>English</strong> | <a href="./README.ko.md">한국어</a>',
+      '</p>',
+      'normal paragraph',
+    ].join('\n');
+
+    const model = parseMarkdown(src);
+    model[0] = revealLine(model[0]);
+    model[1] = revealLine(model[1]);
+    model[2] = revealLine(model[2]);
+
+    const layout = computeHtmlBlockLayout(model);
+    expect(layout[0]).toBeNull();
+    expect(layout[1]).toBeNull();
+    expect(layout[2]).toBeNull();
+
+    expect(findHtmlBlockRange(model, 0)).toEqual({ startRow: 0, endRow: 2 });
+    expect(findHtmlBlockRange(model, 1)).toEqual({ startRow: 0, endRow: 2 });
+    expect(findHtmlBlockRange(model, 2)).toEqual({ startRow: 0, endRow: 2 });
+    expect(findHtmlBlockRange(model, 3)).toBeNull();
+  });
+
+  it('keeps all lines of a revealed HTML block raw while cursor moves inside it, and collapses all when leaving', () => {
+    const src = [
+      '<p align="center">',
+      '  <strong>English</strong> | <a href="./README.ko.md">한국어</a>',
+      '</p>',
+      'after block',
+    ].join('\n');
+
+    let model = parseMarkdown(src);
+    // Reveal the entire HTML block (as Ctrl+M does)
+    model[0] = revealLine(model[0]);
+    model[1] = revealLine(model[1]);
+    model[2] = revealLine(model[2]);
+
+    // Move cursor from row 0 to row 1 (still inside HTML block)
+    let out = reparseCompletedLines(model, 0, 'n', 1, 0, 'n');
+    model = out.model;
+    expect(model[0].revealed).toBe(true);
+    expect(model[1].revealed).toBe(true);
+    expect(model[2].revealed).toBe(true);
+
+    // Move cursor from row 1 to row 3 (outside HTML block)
+    out = reparseCompletedLines(model, 1, 'n', 3, 0, 'n');
+    model = out.model;
+    expect(model[0].revealed).toBeFalsy();
+    expect(model[1].revealed).toBeFalsy();
+    expect(model[2].revealed).toBeFalsy();
+    expect(serializeMarkdown(model)).toBe(src);
+  });
+
+  it('skips non-visible tag-only lines in rendered HTML blocks during vertical navigation', () => {
+    const src = [
+      '# md line',
+      '<p align="center">',
+      '  <strong>English</strong> | <a href="./README.ko.md">한국어</a>',
+      '</p>',
+      'next line',
+    ].join('\n');
+
+    const model = parseMarkdown(src);
+    const htmlLayout = computeHtmlBlockLayout(model);
+
+    // Moving down from row 0 (# md line) -> row 1 (<p>) skips to row 2 (visible text)
+    expect(resolveHtmlSkipRow(htmlLayout, model, 0, 1, model.length)).toBe(2);
+    // Moving down from row 2 -> row 3 (</p>) skips to row 4 (next line)
+    expect(resolveHtmlSkipRow(htmlLayout, model, 2, 3, model.length)).toBe(4);
+    // Moving up from row 4 -> row 3 (</p>) skips to row 2 (visible text)
+    expect(resolveHtmlSkipRow(htmlLayout, model, 4, 3, model.length)).toBe(2);
+    // Moving up from row 2 -> row 1 (<p>) skips to row 0 (# md line)
+    expect(resolveHtmlSkipRow(htmlLayout, model, 2, 1, model.length)).toBe(0);
+    // Already on visible row 2 -> stays on row 2
+    expect(resolveHtmlSkipRow(htmlLayout, model, 0, 2, model.length)).toBe(2);
+  });
+
+  it('handles document boundaries, comment-only blocks, and revealed HTML blocks in resolveHtmlSkipRow', () => {
+    // HTML block at top of document (row 0 is <p align="center">)
+    const topSrc = [
+      '<p align="center">',
+      '  <strong>English</strong>',
+      '</p>',
+    ].join('\n');
+    const topModel = parseMarkdown(topSrc);
+    const topLayout = computeHtmlBlockLayout(topModel);
+
+    // Moving up from row 1 to row 0 hits top boundary -> stays on nearest visible row 1
+    expect(resolveHtmlSkipRow(topLayout, topModel, 1, 0, topModel.length)).toBe(1);
+    // Moving down from row 1 to row 2 hits bottom boundary -> stays on nearest visible row 1
+    expect(resolveHtmlSkipRow(topLayout, topModel, 1, 2, topModel.length)).toBe(1);
+
+    // Comment-only HTML block has no visible lines -> startRow (row 1) is kept as stop, continuation rows skipped
+    const commentSrc = [
+      'before',
+      '<!--',
+      '  hidden comment',
+      '-->',
+      'after',
+    ].join('\n');
+    const commentModel = parseMarkdown(commentSrc);
+    const commentLayout = computeHtmlBlockLayout(commentModel);
+
+    expect(resolveHtmlSkipRow(commentLayout, commentModel, 0, 1, commentModel.length)).toBe(1);
+    expect(resolveHtmlSkipRow(commentLayout, commentModel, 1, 2, commentModel.length)).toBe(4);
+    expect(resolveHtmlSkipRow(commentLayout, commentModel, 4, 3, commentModel.length)).toBe(1);
+
+    // Revealed HTML block -> no skipping
+    topModel[0] = revealLine(topModel[0]);
+    topModel[1] = revealLine(topModel[1]);
+    topModel[2] = revealLine(topModel[2]);
+    const revealedLayout = computeHtmlBlockLayout(topModel);
+    expect(resolveHtmlSkipRow(revealedLayout, topModel, 1, 0, topModel.length)).toBe(0);
+    expect(resolveHtmlSkipRow(revealedLayout, topModel, 1, 2, topModel.length)).toBe(2);
+  });
+
+  it('blocks editing and mutation keys on rendered HTML blocks while allowing navigation and cmdline', () => {
+    for (const key of ['i', 'I', 'a', 'A', 'o', 'O', 'p', 'P', 'd', 'D', 'c', 'C', 'x', 'X', 'r', 'R', 's', 'S', 'J', '~', '<Del>', '<BS>']) {
+      expect(isBlockedKeyOnRenderedHtml(key, 'n')).toBe(true);
+    }
+
+    for (const key of ['h', 'j', 'k', 'l', 'w', 'b', '0', '$', 'g', 'G', 'y', 'Y', 'v', 'V', ':', '/', '<Esc>', '<Down>', '<Up>']) {
+      expect(isBlockedKeyOnRenderedHtml(key, 'n')).toBe(false);
+    }
+
+    // Cmdline typing is always allowed
+    expect(isBlockedKeyOnRenderedHtml('i', 'c')).toBe(false);
+    expect(isBlockedKeyOnRenderedHtml('p', 'c')).toBe(false);
+
+    // Visual mode blocks case mutation u/U
+    expect(isBlockedKeyOnRenderedHtml('u', 'v')).toBe(true);
+    expect(isBlockedKeyOnRenderedHtml('U', 'V')).toBe(true);
+    expect(isBlockedKeyOnRenderedHtml('y', 'v')).toBe(false);
+
+    // Safety net in Insert mode blocks everything except <Esc> and <C-c>
+    expect(isBlockedKeyOnRenderedHtml('a', 'i')).toBe(true);
+    expect(isBlockedKeyOnRenderedHtml('<Esc>', 'i')).toBe(false);
   });
 });
 
