@@ -54,7 +54,7 @@ export const defaultConfig: MdvimConfig = {
   shortcuts: [
     { key: 'Ctrl+Shift+P', when: 'always', command: 'palette.open' },
     { key: 'F1', when: 'always', command: 'palette.open' },
-    { key: 'Ctrl+E', when: 'always', command: 'view.toggleMode' },
+    { key: 'Ctrl+Shift+M', when: 'always', command: 'view.toggleMode' },
     { key: 'Ctrl+=', when: 'always', command: 'view.fontSizeIncrease' },
     { key: 'Ctrl++', when: 'always', command: 'view.fontSizeIncrease' },
     { key: 'Ctrl+-', when: 'always', command: 'view.fontSizeDecrease' },

@@ -3,7 +3,10 @@ import {
   computeNextScrollTop,
   computeViewportVisibleLines,
   computePageScrollTop,
+  measureTopVisibleRow,
+  resolveVisibleToplineRow,
   scrollEditorCursorIntoView,
+  scrollEditorToTopline,
   computeNextTabScrollLeft,
   scrollActiveTabIntoView,
   DEFAULT_SCROLL_MARGIN_PX,
@@ -391,5 +394,90 @@ describe('scrollActiveTabIntoView', () => {
     scrollActiveTabIntoView(barLeft);
     // visibleLeft = 16. tabLeft = -20 -> delta = -36 -> 64
     expect(barLeft.scrollLeft).toBe(64);
+  });
+});
+
+describe('measureTopVisibleRow and scrollEditorToTopline', () => {
+  it('returns the first non-collapsed line overlapping pane top', () => {
+    const lines = [
+      { dataset: { row: '0' }, getBoundingClientRect: () => ({ top: -40, bottom: -16, height: 24 }) },
+      { dataset: { row: '1' }, getBoundingClientRect: () => ({ top: -16, bottom: 0, height: 0 }) },
+      { dataset: { row: '2' }, getBoundingClientRect: () => ({ top: 20, bottom: 44, height: 24 }) },
+      { dataset: { row: '3' }, getBoundingClientRect: () => ({ top: 44, bottom: 68, height: 24 }) },
+    ];
+    const mockPane = {
+      getBoundingClientRect: () => ({ top: 40, bottom: 540 }),
+      querySelectorAll: () => lines,
+    } as unknown as HTMLElement;
+
+    expect(measureTopVisibleRow(mockPane)).toBe(2);
+  });
+
+  it('aligns topline row to pane top and snaps to 0 when toplineRow is 0', () => {
+    const mockRow0 = {
+      getBoundingClientRect: () => ({ top: 20, bottom: 44 }),
+    } as unknown as HTMLElement;
+    const mockRow5 = {
+      getBoundingClientRect: () => ({ top: 140, bottom: 164 }),
+    } as unknown as HTMLElement;
+    const mockCursor = {
+      getBoundingClientRect: () => ({ top: 140, bottom: 164 }),
+    } as unknown as HTMLElement;
+
+    const mockPane = {
+      scrollTop: 100,
+      scrollHeight: 1600,
+      clientHeight: 500,
+      getBoundingClientRect: () => ({ top: 40, bottom: 540 }),
+      querySelector: (selector: string) => {
+        if (selector === '.line[data-row="0"]') return mockRow0;
+        if (selector === '.line[data-row="5"]') return mockRow5;
+        if (selector.includes('.cursor-block')) return mockCursor;
+        return null;
+      },
+    } as unknown as HTMLElement;
+
+    // target top is 140, pane top is 40 -> scrollTop = 100 + (140 - 40) = 200
+    scrollEditorToTopline(mockPane, 5, 5, 40);
+    expect(mockPane.scrollTop).toBe(200);
+
+    // toplineRow 0 snaps to 0
+    scrollEditorToTopline(mockPane, 0, 5, 40);
+    expect(mockPane.scrollTop).toBe(0);
+  });
+
+  it('skips zero-height collapsed rows (e.g. .html-block-continuation) in resolveVisibleToplineRow and scrollEditorToTopline', () => {
+    const rectsByRow: Record<number, { top: number; bottom: number; height: number }> = {
+      0: { top: 40, bottom: 100, height: 60 },
+      1: { top: 0, bottom: 0, height: 0 },
+      2: { top: 0, bottom: 0, height: 0 },
+      3: { top: 108, bottom: 132, height: 24 },
+      4: { top: 132, bottom: 156, height: 24 },
+    };
+    const mockCursor = {
+      getBoundingClientRect: () => ({ top: 108, bottom: 132, height: 24 }),
+    } as unknown as HTMLElement;
+    const mockPane = {
+      scrollTop: 0,
+      scrollHeight: 1600,
+      clientHeight: 500,
+      getBoundingClientRect: () => ({ top: 40, bottom: 540, height: 500 }),
+      querySelector: (selector: string) => {
+        const match = selector.match(/data-row="(\d+)"/);
+        if (match) {
+          const r = rectsByRow[Number(match[1])];
+          return r ? ({ getBoundingClientRect: () => r } as unknown as HTMLElement) : null;
+        }
+        if (selector.includes('.cursor-block')) return mockCursor;
+        return null;
+      },
+    } as unknown as HTMLElement;
+
+    expect(resolveVisibleToplineRow(mockPane, 1, 5, 1)).toBe(3);
+    expect(resolveVisibleToplineRow(mockPane, 2, 5, -1)).toBe(0);
+
+    // Scrolling to collapsed row 1 downward resolves to visible row 3 (top 108 vs paneTop 40 -> scrollTop 68)
+    scrollEditorToTopline(mockPane, 1, 3, 5, 1);
+    expect(mockPane.scrollTop).toBe(68);
   });
 });

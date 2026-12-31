@@ -99,7 +99,7 @@ node bin/mdvim-ctl.js list-commands
     "titleKo": "뷰 전환: 렌더링 뷰 ⟷ 코드 뷰 토글",
     "titleEn": "View: Toggle Rendered / Code View",
     "category": "View",
-    "defaultShortcut": "Ctrl+E"
+    "defaultShortcut": "Ctrl+Shift+M"
   },
   {
     "id": "format.toggleBold",
@@ -164,7 +164,7 @@ node bin/mdvim-ctl.js insert-text "안녕하세요, AI가 작성한 마크다운
 
 | Command ID | Category | Description | Default Key |
 |---|---|---|---|
-| `view.toggleMode` | `View` | Toggle between Rendered WYSIWYG & Raw Code | `Ctrl+E` |
+| `view.toggleMode` | `View` | Toggle between Rendered WYSIWYG & Raw Code | `Ctrl+Shift+M` |
 | `view.setRendered`| `View` | Switch to Rendered WYSIWYG View | - |
 | `view.setCode`    | `View` | Switch to Raw Markdown Code View | - |
 | `view.toggleInlineTitle` | `View` | Toggle Obsidian-style inline document title (filename header) in Rendered View | - |

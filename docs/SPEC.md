@@ -34,8 +34,8 @@
 ## 3. 뷰 모드 및 마크다운 지원 범위
 
 ### 3.1 파일 형식별 뷰 동작
-- **`.md` / `.markdown` (Markdown)**: 기본적으로 렌더링 뷰(WYSIWYG)로 열리며, 코드 뷰 ↔ 렌더링 뷰 토글(`Ctrl+E`) 가능.
-- **비-마크다운 일반 텍스트 파일 (`.txt`, 확장자 없는 파일 등)**: 열 때 기본적으로 **코드 뷰(원본 텍스트)**로 열려 raw text 기준으로 바로 편집할 수 있음 (명시적 `--rendered` CLI 옵션이나 `Ctrl+E` 수동 전환은 허용).
+- **`.md` / `.markdown` (Markdown)**: 기본적으로 렌더링 뷰(WYSIWYG)로 열리며, 코드 뷰 ↔ 렌더링 뷰 토글(`Ctrl+Shift+M`) 가능.
+- **비-마크다운 일반 텍스트 파일 (`.txt`, 확장자 없는 파일 등)**: 열 때 기본적으로 **코드 뷰(원본 텍스트)**로 열려 raw text 기준으로 바로 편집할 수 있음 (명시적 `--rendered` CLI 옵션이나 `Ctrl+Shift+M` 수동 전환은 허용).
 - **`.html` (HTML)**: MVP 이후 단계에서 렌더링 편집 범위 결정 (우선 코드 뷰 중심).
 
 ### 3.2 마크다운 문법 지원 단계
@@ -89,13 +89,15 @@ flowchart LR
   - 목록(`-`, `1.`, `- [ ]`)이나 인용(`>`) 줄에서 `Enter` 또는 `o`를 누르면 다음 항목 접두어가 자동으로 이어집니다.
   - 내용이 비어 있는 목록/인용 항목에서 한 번 더 `Enter`(또는 `Backspace`)를 누르면 목록/인용이 해제되고 일반 줄로 전환됩니다.
   - 렌더링 뷰에서 1단계 및 중첩 목록은 깊이별 들여쓰기(`24px/level`)와 세로 가이드선(`.indent-guide`)을 표시하며, 순서 없는 목록(`•`), 체크박스(`[ ]`/`[x]`), 순서 있는 목록(`1.`, `2.`) 마커를 동일 열 기준으로 정렬합니다.
+  - 연속된 인용문(`>`) 블록 사이의 빈 인용 구분 줄(`>`)도 끊어지지 않는 단일 인용문 블록으로 렌더링합니다.
 - **표 (GFM Table)**:
   - **GFM Table 인식**: 헤더 행 + 정렬 구분선(`|---|---|`, `:---`, `:---:`, `---:`) + 0개 이상의 본문 행으로 구성된 연속 블록을 표로 인식합니다. 셀 내부의 이스케이프 파이프(`\|`)와 인라인 코드(`` `a|b` ``) 안의 파이프는 열 구분자로 취급하지 않으며, 양 끝 외곽 파이프(`|`)가 생략된 GFM 표도 지원합니다.
   - **렌더링 뷰 표시**: 헤더 배경/굵은 글씨, 셀 테두리·패딩, 열 정렬(`left`/`center`/`right`), 콘텐츠 길이 기반 비례 열 너비(`grid-template-columns`), 셀 내부 인라인 서식(`**`, `*`, `~~`, `` ` ``, 링크) 및 자동 줄바꿈을 표시합니다.
   - **구분선 행 처리**: 구분선 행(`|---|---|`)은 Normal/Visual/Select 모드에서 항상 접힌 상태를 유지하고, 수직 이동(`j`/`k`/방향키 등) 시 헤더 ⟷ 본문 행으로 자동 건너뜁니다. 마우스 히트 테스트에서도 접힌 구분선 행을 제외하며, Insert 모드에서 구분선 행을 직접 편집하거나 `Ctrl+M`으로 현재 줄 원본 보기를 연 경우에만 표시됩니다.
   - **Vim 편집 및 마우스/선택 호환**: 각 행이 1:1 `data-row`와 `data-col-start`/`data-col-len`을 유지하여 Vim 모션(`hjkl`, `w`, `b`, `ciw`, `yy`, `dd` 등), 마우스 클릭/드래그, Visual/Select 선택, `Ctrl+M` 현재 줄 원본 보기, 무변경 바이트 보존(`raw`)이 그대로 동작합니다. Normal 모드에서는 파이프(`|`)와 외곽 공백 열을 자동으로 건너뛰어 셀 내용에 커서가 안착하며, 경계 위치에서도 원본 `|` 문자를 화면에 노출하지 않고 제로폭 커서(`.table-boundary-cursor`)로 표시합니다. (향후 셀 이동 단축키 및 행/열 추가·삭제 커맨드 확장 예정)
-- **코드 블록 (Code Block)**:
-  - 렌더링 뷰 안에서 블록 내부를 코드처럼 직접 편집하며 문법 하이라이트를 표시합니다.
+- **코드 블록 (Code Block, `computeCodeBlockLayout`, `computeCodeHighlightMap`)**:
+  - ```` ```lang ... ``` ```` 및 `~~~` 펜스드 코드 블록을 구분된 박스로 렌더링하고 우측 상단에 마크다운 원문의 언어 문자열을 그대로 표시합니다.
+  - 블록 내부에서는 인라인 마크다운 파싱을 비활성화하고 `highlight.js` 기반 구문 강조를 적용하면서도 Neovim 커서·선택·WYSIWYG 편집이 그대로 동작하며, 커서를 펜스 줄로 옮기면 원문 펜스를 직접 편집할 수 있습니다.
 - **체크박스 (Task List)**:
   - 마우스 클릭 또는 단축키로 완료 여부를 즉시 토글합니다.
 - **링크 (Link)**:
@@ -143,8 +145,8 @@ flowchart LR
 ### 5.3 커맨드 기반 단축키 라우팅 규칙
 - 모든 액션은 고유 커맨드 ID로 정의되며, 어떤 단축키를 어느 모드(`normal`, `insert`, `visual`, `always`)에서 어떤 커맨드(또는 Neovim 자체 키)로 실행할지 **설정 파일(`config.toml`)에서 사용자가 자유롭게 커스터마이징 가능**해야 합니다.
 - **기본값**:
-  - **`always` (전역)**: `Ctrl+Shift+P` (커맨드 팔레트 열기), `Ctrl+E` (뷰 모드 토글), `Ctrl+Tab`/`Ctrl+PageDown` (다음 탭, `tab.next`), `Ctrl+Shift+Tab`/`Ctrl+PageUp` (이전 탭, `tab.prev`), `Ctrl+=` / `Ctrl++` / `Ctrl+NumpadAdd` (폰트 크기 확대 `+1px`, `view.fontSizeIncrease`), `Ctrl+-` / `Ctrl+NumpadSubtract` (폰트 크기 축소 `-1px`, `view.fontSizeDecrease`), `Ctrl+0` / `Ctrl+Numpad0` (폰트 크기 초기화, `view.fontSizeReset`), `Ctrl+S` (파일 저장), `Ctrl+M` (현재 줄 원본 보기, `edit.revealLine`), `Ctrl+Q` / `Cmd+Q` / `Alt+F4` (앱 종료, `app.quit`). `Ctrl+K`는 Vim의 디그래프 입력과 충돌하므로 사용하지 않습니다.
-  - **`normal` 모드**: `Ctrl+B`(페이지 위), `Ctrl+F`(페이지 아래), `Ctrl+R`(Redo), `Ctrl+V`(Visual Block), `Ctrl+C`/`Ctrl+X`/`Ctrl+A` 등 표준 Vim 키를 Neovim에 우선 전달합니다.
+  - **`always` (전역)**: `Ctrl+Shift+P` (커맨드 팔레트 열기), `Ctrl+Shift+M` (뷰 모드 토글), `Ctrl+Tab`/`Ctrl+PageDown` (다음 탭, `tab.next`), `Ctrl+Shift+Tab`/`Ctrl+PageUp` (이전 탭, `tab.prev`), `Ctrl+=` / `Ctrl++` / `Ctrl+NumpadAdd` (폰트 크기 확대 `+1px`, `view.fontSizeIncrease`), `Ctrl+-` / `Ctrl+NumpadSubtract` (폰트 크기 축소 `-1px`, `view.fontSizeDecrease`), `Ctrl+0` / `Ctrl+Numpad0` (폰트 크기 초기화, `view.fontSizeReset`), `Ctrl+S` (파일 저장), `Ctrl+M` (현재 줄 원본 보기, `edit.revealLine`), `Ctrl+Q` / `Cmd+Q` / `Alt+F4` (앱 종료, `app.quit`). `Ctrl+K`는 Vim의 디그래프 입력과 충돌하므로 사용하지 않습니다.
+  - **`normal` 모드**: `Ctrl+B`(페이지 위), `Ctrl+F`(페이지 아래), `Ctrl+E`/`Ctrl+Y`(커서 고정 뷰포트 스크롤), `Ctrl+R`(Redo), `Ctrl+V`(Visual Block), `Ctrl+C`/`Ctrl+X`/`Ctrl+A` 등 표준 Vim 키를 Neovim에 우선 전달합니다.
   - **`insert` 모드**: `Ctrl+B`(`format.toggleBold`), `Ctrl+I`(`format.toggleItalic`), `Ctrl+D`(`format.toggleStrikethrough`) 등을 서식 커맨드로 동작시킵니다.
   - **OS 클립보드 단축키 (플랫폼·모드 친화적)**:
     - **macOS (`always`)**: `Cmd+C`(`edit.copy`), `Cmd+X`(`edit.cut`), `Cmd+V`(`edit.paste`), `Cmd+A`(`edit.selectAll`)를 전역 지원하며, `Ctrl` 조합 키는 순수 Vim 키로 유지합니다.
@@ -203,6 +205,7 @@ Vim 표준 모션(`hjkl`, `0`, `^`, `$`, `gg`, `G`, `Ctrl+F/B/D/U` 등)과 별�
   - **자동 줄바꿈(Wrapped Line) 및 가변 줄 높이 대응**: 제목(`h1`~`h3`)의 크기 차이와 긴 문장의 자동 줄바꿈(`pre-wrap`)을 정확히 반영하기 위해, 단순 행 번호 계산이 아닌 **실제 렌더링된 커서 DOM 요소(`.cursor-block`, `.cursor-bar`, 또는 폴백으로 `.line.active-line`)의 `getBoundingClientRect()` 좌표**를 기준으로 스크롤을 보정합니다.
   - **즉각적인 반응성 (No Scroll Lag)**: 연속 키 입력(Key Repeat) 시 커서가 화면 밖으로 밀리지 않도록 애니메이션(`smooth`) 없이 즉시(`scrollTop` 직접 갱신) 스크롤합니다.
   - **마우스 휠 스크롤과의 조화**: 사용자가 마우스 휠/트랙패드로만 화면을 스크롤할 때는(커서 좌표가 변하지 않는 한) 강제로 커서 위치로 되돌리지 않으며, 이후 키보드로 커서를 이동하거나 입력할 때 다시 커서 위치로 뷰포트를 복귀시킵니다.
+  - **Vim 뷰포트 스크롤 동기화 (`Ctrl+E`/`Ctrl+Y`, `zz`/`zt`/`zb`)**: 백엔드 `NvimState.topline`(`line('w0') - 1`)과 `nvim_set_topline`을 통해 Neovim 창 최상단 줄과 `.editor-pane` 스크롤 위치를 동기화합니다. Normal/Visual 모드에서 `Ctrl+E`/`Ctrl+Y`(카운트 포함) 및 `zz`/`zt`/`zb`가 Vim 네이티브대로 동작하며, 렌더링 뷰의 숨겨진/접힌 줄(`.html-block-continuation` 등 높이 `0` 행)은 `resolveVisibleToplineRow`로 스크롤 방향의 다음 가시 줄을 자동 건너뛰고, 수동 마우스 스크롤 직후에만 `topline`을 재동기화해 연속 키 입력 시 되감김을 방지합니다. (Insert 모드의 `<C-e>`/`<C-y>`는 기존 Neovim 동작 유지)
   - **탭별 독립 버퍼 및 커서·스크롤 위치 보존**: 각 탭은 독립된 Neovim 버퍼를 사용하여 파일 로드·외부 리로드 시 undo 히스토리를 초기화(초기 로드 직후 `u` 입력 시 내용 삭제 방지)하고 탭 전환(`Ctrl+Tab`/`Ctrl+PageDown`, `Ctrl+Shift+Tab`/`Ctrl+PageUp`, 탭 클릭 등) 시 각 탭의 undo 이력과 마지막 커서 위치(`cursorRow`, `cursorCol`)·스크롤 위치(`scrollTop`)를 보존·복원합니다.
 - **마우스 조작, Visual 선택 렌더링 및 우클릭 컨텍스트 메뉴 (`mouse=a` + OS 기본 동작)**:
   - **클릭 커서 이동**: 렌더링 뷰·코드 뷰 모두에서 가변 폰트, 자동 줄바꿈, 한글/영문 혼용 텍스트에 대해 정확한 문자 좌표로 커서를 이동합니다. 단일 클릭은 현재 모드(Normal/Insert)를 유지하며, Visual/Command 모드는 해제하고 IME 조합 중 텍스트는 먼저 확정합니다. 체크박스 토글 및 링크 `Ctrl/Cmd+클릭`은 기존 동작을 유지합니다.

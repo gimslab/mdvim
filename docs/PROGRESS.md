@@ -52,7 +52,7 @@
 - [x] **서식 보존 복사/붙여넣기 (Rich Yank & Paste)**:
   - [x] `TextYankPost` 이벤트 연동 및 사이드카 레지스터 맵 저장
   - [x] 렌더링 뷰에서 줄 단위(`yy`, `dd`) 및 글자 단위(`yw`, `dw`) 복사/붙여넣기 시 접두어(`# `, `- ` 등)와 인라인 서식 보존
-- [x] **뷰 모드 전환**: 단일 패인 렌더링 뷰 ↔ 코드 뷰 실시간 전환 (`Ctrl+E`) 및 마크다운 실시간 원본 인스펙터 패널
+- [x] **뷰 모드 전환**: 단일 패인 렌더링 뷰 ↔ 코드 뷰 실시간 전환 (`Ctrl+Shift+M`) 및 마크다운 실시간 원본 인스펙터 패널
 
 ### 2.4 커맨드 아키텍처, 설정 & 외부 AI 제어
 - [x] **단일 커맨드 레지스트리 (Unified Command Registry)** ([commands/index.ts](file:///home/gim/projects/mdvim/src/lib/commands/index.ts), [defaults.ts](file:///home/gim/projects/mdvim/src/lib/commands/defaults.ts))
@@ -95,6 +95,7 @@
   - [x] 커서 DOM 요소(`.cursor-block`, `.cursor-bar`, 또는 `.line.active-line`) 좌표 기반 상·하단 경계 이탈 시 자동 스크롤 및 여유 마진(`28px`) 적용
   - [x] 마우스 휠 자유 스크롤 허용 및 키 입력/커서 이동 시 뷰포트 복귀
   - [x] 탭 전환 시 탭별 마지막 커서 위치(`cursorRow`, `cursorCol`) 및 스크롤 위치(`scrollTop`) 보존·복원
+  - [x] Vim 네이티브 `topline` 기반 뷰포트 스크롤 동기화(`Ctrl+E`/`Ctrl+Y` 카운트 포함, `zz`/`zt`/`zb`, `NvimState.topline`/`nvim_set_topline`, 숨겨진 HTML 블록 연속 줄 건너뛰기 및 수동 마우스 스크롤 재동기화)
 - [x] **마우스 조작, Visual 선택 렌더링 & OS 기본 클립보드 연동** ([mouse/index.ts](file:///home/gim/projects/mdvim/src/lib/mouse/index.ts), [ContextMenu.svelte](file:///home/gim/projects/mdvim/src/components/ContextMenu.svelte)):
   - [x] 클릭 커서 이동(`nvim_set_cursor`), 드래그(`v`), 더블클릭(단어), 트리플클릭(줄 `V`), `Shift+클릭`, 드래그 중 rAF 자동 스크롤
   - [x] 키보드/마우스 Visual 선택(`v`, `V`, `Ctrl+V`) DOM 하이라이트 통합 렌더링(`visual_anchor`) 및 Insert 모드 복귀 지원
@@ -155,9 +156,14 @@
 
 | 날짜 | 주요 변경 내용 | 관련 커밋 |
 |---|---|---|
-| 2026-12-31 | 펜스드 코드 블록(```` ``` ````, `~~~`) 박스 렌더링·우측 상단 원문 언어 라벨·내부 마크다운 비활성화·WYSIWYG 편집·`highlight.js` 구문 강조 구현 및 연속 인용문(`>`) 빈 구분 줄 단일 블록 렌더링 수정 | — |
-| 2026-12-31 | 커맨드 팔레트 필터링 목록 키보드 탐색 보강(`window` capture 단계 `keydown`, IME/WebKitGTK `code`/`keyCode` 폴백, `Ctrl+N`/`Ctrl+P`, `Enter` IME 조합 가드, `onpointermove` 호버 간섭 방지) 및 선택 항목 고대비 하이라이트(`#dbeafe` + 좌측 액센트 바) 개선 | — |
-| 2026-12-31 | GFM 마크다운 표(Table) 렌더링 구현(`computeTableLayout`, 헤더/열 정렬/비례 열 너비/셀 인라인 서식, 구분선 행 자동 건너뜀·Normal 모드 파이프 커서 스냅·마우스 히트 테스트 제외) | — |
+| 2026-12-31 | 뷰 전환 단축키(`view.toggleMode`) `Ctrl+E` → `Ctrl+Shift+M` 변경(리눅스 IBus `Ctrl+Shift+E` 충돌 회피 및 Vim `<C-e>` 복원) 및 Neovim `topline` 기반 뷰포트 스크롤(`Ctrl+E`/`Ctrl+Y`, `zz`/`zt`/`zb`, 숨겨진 HTML 블록 연속 줄 건너뛰기, 수동 스크롤 재동기화) 구현 | — |
+| 2026-12-31 | 펜스드 코드 블록(```` ``` ````, `~~~`) 박스 렌더링·우측 상단 원문 언어 라벨·내부 마크다운 비활성화·WYSIWYG 편집·`highlight.js` 구문 강조 구현 및 연속 인용문(`>`) 빈 구분 줄 단일 블록 렌더링 수정 | `2019fb9` |
+| 2026-12-31 | CommonMark 4.6 HTML 블록 안전 렌더링(`sanitize.ts` allowlist sanitizer, 읽기 전용 보호, 태그 전용 줄 건너뛰기, `Ctrl+M` 블록 전체 원문 편집) 구현 | `a8f3211` |
+| 2026-12-31 | 커맨드 팔레트 필터링 목록 키보드 탐색 보강(`window` capture 단계 `keydown`, IME/WebKitGTK `code`/`keyCode` 폴백, `Ctrl+N`/`Ctrl+P`, `Enter` IME 조합 가드, `onpointermove` 호버 간섭 방지) 및 선택 항목 고대비 하이라이트(`#dbeafe` + 좌측 액센트 바) 개선 | `574c461` |
+| 2026-12-31 | `config.example.toml` 기본 템플릿 자동 생성, `config.open` 핫 리로드, `mdvim config` CLI 추가 | `c234330` |
+| 2026-12-31 | 비-마크다운 일반 텍스트 파일(`.txt` 등) 열기 시 기본 코드 뷰 적용 | `94dad47` |
+| 2026-12-31 | 인라인 코드 커서/선택 시 자간 벌어짐 수정 | `2d56164` |
+| 2026-12-31 | GFM 마크다운 표(Table) 렌더링 구현(`computeTableLayout`, 헤더/열 정렬/비례 열 너비/셀 인라인 서식, 구분선 행 자동 건너뜀·Normal 모드 파이프 커서 스냅·마우스 히트 테스트 제외) | `83dcbf3` |
 | 2026-12-26 | 탭별 독립 Neovim 버퍼 및 초기 로드/리로드 시 undo 초기화(`u` 입력 시 내용 삭제 방지), 탭 바 스크롤바 숨김·활성 탭 자동 스크롤·휠 가로 스크롤, `Ctrl+PageDown`/`Ctrl+PageUp` 탭 전환 단축키, `scripts/dev.sh` 추가 | `d1d4e30` |
 | 2026-12-26 | 앱 최초 실행 시 빈 문서 시작, 상단 툴바 버튼 기본 숨김(`showToolbar = false`, `view.toggleToolbar`), 다중 탭 한 줄 고정(말줄임·가로 스크롤) 구현 | `ccfe06c` |
 | 2026-12-13 | Navi(Normal/Visual) / Edit(Insert/Select) 공통 기본 네비게이션(`Home`, `End`, `PageUp`, `PageDown`, `Ctrl+Home/End`, 단어 이동, macOS `Cmd`/`Opt`, `Shift+Tab`), `Shift+이동키` 텍스트 선택 및 하이라이트, 뷰포트 동기화 페이징, IME/명령줄/팔레트/설정 연동 구현 | — |

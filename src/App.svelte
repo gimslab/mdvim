@@ -73,9 +73,12 @@
   } from './lib/mouse';
   import {
     scrollEditorCursorIntoView,
+    scrollEditorToTopline,
     scrollActiveTabIntoView,
     computeViewportVisibleLines,
     measureCursorOffsetInPane,
+    measureTopVisibleRow,
+    resolveVisibleToplineRow,
   } from './lib/scroll';
   import {
     isInsertMode,
@@ -120,6 +123,7 @@
     last_yank?: YankEvent | null;
     ex_command?: string | null;
     visual_anchor?: { row: number; col_char: number } | null;
+    topline?: number;
   }
 
   interface TabDoc {
@@ -277,6 +281,7 @@
     cursor_col_char: 0,
     mode: 'n',
     blocking: false,
+    topline: 0,
   });
 
   let isComposing = $state(false);
@@ -286,6 +291,8 @@
   let tabsBarEl: HTMLElement | undefined = $state();
   let lastSyncedViewportLines = 0;
   let pendingPageScrollOffset: number | null = null;
+  let toplineSyncedWithDom = false;
+  let lastProgrammaticScrollTop: number | null = null;
 
   function scrollCursorIntoView(preserveOffsetInPane?: number | null) {
     if (isMouseDragging) {
@@ -295,6 +302,7 @@
     const effectiveOffset =
       preserveOffsetInPane !== undefined ? preserveOffsetInPane : pendingPageScrollOffset;
     pendingPageScrollOffset = null;
+    const prevScrollTop = editorPaneEl?.scrollTop ?? 0;
     scrollEditorCursorIntoView(
       editorPaneEl,
       nvimState.cursor_row,
@@ -302,8 +310,14 @@
       undefined,
       effectiveOffset
     );
-    if (activeTab && editorPaneEl) {
-      activeTab.scrollTop = editorPaneEl.scrollTop;
+    if (editorPaneEl) {
+      if (editorPaneEl.scrollTop !== prevScrollTop) {
+        lastProgrammaticScrollTop = editorPaneEl.scrollTop;
+        toplineSyncedWithDom = false;
+      }
+      if (activeTab) {
+        activeTab.scrollTop = editorPaneEl.scrollTop;
+      }
     }
   }
 
@@ -650,8 +664,10 @@
     tab.cursorRow = st.cursor_row;
     tab.cursorCol = st.cursor_col_char;
     await tick();
+    toplineSyncedWithDom = false;
     if (editorPaneEl && restoreScrollTop !== undefined) {
       editorPaneEl.scrollTop = restoreScrollTop;
+      lastProgrammaticScrollTop = editorPaneEl.scrollTop;
     }
     scrollCursorIntoView();
     imeInputEl?.focus();
@@ -674,17 +690,24 @@
     tab.cursorRow = st.cursor_row;
     tab.cursorCol = st.cursor_col_char;
     await tick();
+    toplineSyncedWithDom = false;
     scrollCursorIntoView();
     imeInputEl?.focus();
   }
 
   async function syncFromNvimState(
     state: NvimState,
-    options?: { joinUndoOnReparse?: boolean; preserveOffsetInPane?: number | null }
+    options?: {
+      joinUndoOnReparse?: boolean;
+      preserveOffsetInPane?: number | null;
+      syncTopline?: boolean;
+      toplineDirection?: 1 | -1;
+    }
   ) {
     const prevRow = nvimState.cursor_row;
     const prevCol = nvimState.cursor_col_char;
     const prevMode = nvimState.mode;
+    const prevTopline = nvimState.topline ?? 0;
     const tab = tabs[activeTabIndex];
     const bufferChangedInStep = state.lines.join('\n') !== nvimState.lines.join('\n');
     const pendingLastYank = state.last_yank;
@@ -815,11 +838,37 @@
     }
 
     pendingPageScrollOffset = options?.preserveOffsetInPane ?? null;
+    const toplineChanged = state.topline !== undefined && state.topline !== prevTopline;
+    const shouldSyncTopline =
+      Boolean(options?.syncTopline) ||
+      (toplineChanged &&
+        state.cursor_row === prevRow &&
+        !bufferChangedInStep &&
+        !options?.preserveOffsetInPane);
     nvimState = state;
     tab.cursorRow = state.cursor_row;
     tab.cursorCol = state.cursor_col_char;
     await tick();
-    scrollCursorIntoView(options?.preserveOffsetInPane);
+    if (shouldSyncTopline && state.topline !== undefined && !isMouseDragging) {
+      const dir: 1 | -1 =
+        options?.toplineDirection ?? (state.topline < prevTopline ? -1 : 1);
+      scrollEditorToTopline(
+        editorPaneEl,
+        state.topline,
+        state.cursor_row,
+        state.lines.length,
+        dir
+      );
+      if (editorPaneEl) {
+        lastProgrammaticScrollTop = editorPaneEl.scrollTop;
+        toplineSyncedWithDom = true;
+        if (activeTab) {
+          activeTab.scrollTop = editorPaneEl.scrollTop;
+        }
+      }
+    } else {
+      scrollCursorIntoView(options?.preserveOffsetInPane);
+    }
 
     if (state.ex_command) {
       await executeExCommand(state.ex_command);
@@ -2838,10 +2887,38 @@
 
     if (e.ctrlKey && e.code.startsWith('Key')) {
       const letter = e.code[3].toLowerCase();
-      const isNormalOrVisualPaging =
+      const isNormalOrVisualViewport =
         !isInsertMode(nvimState.mode) &&
         !isSelectMode(nvimState.mode) &&
-        !isCmdlineMode(nvimState.mode) &&
+        !isCmdlineMode(nvimState.mode);
+      if (isNormalOrVisualViewport && (letter === 'e' || letter === 'y')) {
+        const dir: 1 | -1 = letter === 'e' ? 1 : -1;
+        enqueueRpc(async () => {
+          await syncViewportLinesDirect();
+          if (!toplineSyncedWithDom) {
+            const domTopRow = measureTopVisibleRow(editorPaneEl);
+            if (domTopRow !== null && domTopRow !== (nvimState.topline ?? 0)) {
+              await invoke<NvimState>('nvim_set_topline', { topline: domTopRow });
+            }
+          }
+          let st = await invoke<NvimState>('nvim_input', { keys: `<C-${letter}>` });
+          if (st.topline !== undefined && editorPaneEl) {
+            const visibleTop = resolveVisibleToplineRow(
+              editorPaneEl,
+              st.topline,
+              st.lines.length,
+              dir
+            );
+            if (visibleTop !== st.topline) {
+              st = await invoke<NvimState>('nvim_set_topline', { topline: visibleTop });
+            }
+          }
+          await syncFromNvimState(st, { syncTopline: true, toplineDirection: dir });
+        });
+        return;
+      }
+      const isNormalOrVisualPaging =
+        isNormalOrVisualViewport &&
         (letter === 'f' || letter === 'b' || letter === 'd' || letter === 'u');
       if (isNormalOrVisualPaging) {
         const preserveCursorOffset = letter === 'f' || letter === 'b';
@@ -3328,6 +3405,13 @@
         if (contextMenu) contextMenu = null;
         if (activeTab && editorPaneEl) {
           activeTab.scrollTop = editorPaneEl.scrollTop;
+          if (
+            lastProgrammaticScrollTop === null ||
+            Math.abs(editorPaneEl.scrollTop - lastProgrammaticScrollTop) > 1
+          ) {
+            toplineSyncedWithDom = false;
+            lastProgrammaticScrollTop = null;
+          }
         }
       }}
     >

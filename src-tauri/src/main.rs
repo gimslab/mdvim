@@ -23,6 +23,7 @@ struct NvimSession {
     last_cursor_col_byte: usize,
     last_cursor_col_char: usize,
     last_viewport_lines: usize,
+    last_topline: usize,
     tab_buffers: HashMap<String, i64>,
     active_tab_id: Option<String>,
 }
@@ -71,6 +72,7 @@ struct NvimState {
     last_yank: Option<YankEvent>,
     ex_command: Option<String>,
     visual_anchor: Option<VisualAnchor>,
+    topline: usize,
 }
 
 fn is_visual_mode(mode: &str) -> bool {
@@ -237,6 +239,7 @@ impl NvimSession {
             last_cursor_col_byte: 0,
             last_cursor_col_char: 0,
             last_viewport_lines: 0,
+            last_topline: 0,
             tab_buffers: HashMap::new(),
             active_tab_id: None,
         };
@@ -424,6 +427,35 @@ impl NvimSession {
         self.call("nvim_command", vec![Value::from(cmd)])?;
         self.last_viewport_lines = clamped;
         Ok(clamped)
+    }
+
+    fn set_topline(&mut self, topline: usize) -> Result<NvimState, String> {
+        let (_, blocking) = self.get_mode_and_blocking()?;
+        if blocking {
+            return self.get_state();
+        }
+        let max_row_1 = self.last_lines.len().max(1);
+        let target_1 = (topline + 1).clamp(1, max_row_1);
+        self.call(
+            "nvim_exec_lua",
+            vec![
+                Value::from(concat!(
+                    "local top = ...\n",
+                    "local winh = math.max(1, vim.fn.winheight(0))\n",
+                    "local last = vim.fn.line('$')\n",
+                    "top = math.max(1, math.min(last, top))\n",
+                    "local lnum = vim.fn.line('.')\n",
+                    "if lnum < top then\n",
+                    "  lnum = top\n",
+                    "elseif lnum >= top + winh then\n",
+                    "  lnum = math.min(last, top + winh - 1)\n",
+                    "end\n",
+                    "vim.fn.winrestview({ topline = top, lnum = lnum })",
+                )),
+                Value::Array(vec![Value::from(target_1 as u64)]),
+            ],
+        )?;
+        self.get_state()
     }
 
     fn enter_insert_at_byte_col(
@@ -654,6 +686,7 @@ impl NvimSession {
                 last_yank: None,
                 ex_command: None,
                 visual_anchor: None,
+                topline: self.last_topline,
             });
         }
 
@@ -719,10 +752,18 @@ impl NvimSession {
             None
         };
 
+        let topline = match self.call("nvim_eval", vec![Value::from("line('w0')")]) {
+            Ok(v) => (v.as_u64().unwrap_or(1) as usize)
+                .saturating_sub(1)
+                .min(lines.len().saturating_sub(1)),
+            Err(_) => self.last_topline.min(lines.len().saturating_sub(1)),
+        };
+
         self.last_lines = lines.clone();
         self.last_cursor_row = cursor_row;
         self.last_cursor_col_byte = cursor_col_byte;
         self.last_cursor_col_char = cursor_col_char;
+        self.last_topline = topline;
 
         let first_mode_byte = mode.as_bytes().first().copied().unwrap_or(b'n');
         let is_visual = matches!(first_mode_byte, b'v' | b'V' | 0x16);
@@ -883,6 +924,7 @@ impl NvimSession {
             last_yank,
             ex_command,
             visual_anchor,
+            topline,
         })
     }
 
@@ -1497,6 +1539,15 @@ async fn nvim_set_viewport_lines(
 ) -> Result<usize, String> {
     let mut s = state.0.lock().map_err(|e| e.to_string())?;
     s.set_viewport_lines(visible_lines)
+}
+
+#[tauri::command]
+async fn nvim_set_topline(
+    topline: usize,
+    state: tauri::State<'_, AppState>,
+) -> Result<NvimState, String> {
+    let mut s = state.0.lock().map_err(|e| e.to_string())?;
+    s.set_topline(topline)
 }
 
 #[tauri::command]
@@ -3310,6 +3361,7 @@ fn main() {
             nvim_enter_insert_at,
             nvim_paste_at_cursor,
             nvim_set_viewport_lines,
+            nvim_set_topline,
             nvim_select_cancel_and_move,
             ctl_report_state,
             ctl_response,
@@ -3927,6 +3979,50 @@ mod tests {
         assert!(!sess.tab_buffers.contains_key("tab-a"));
         let st_b_after_close = sess.get_state().unwrap();
         assert_eq!(st_b_after_close.lines, vec!["reloaded from disk"]);
+    }
+
+    #[test]
+    fn test_viewport_topline_scrolling() {
+        let lines: Vec<String> = (1..=40).map(|i| format!("line {}", i)).collect();
+        let mut sess = NvimSession::new(lines).unwrap();
+        sess.set_viewport_lines(10).unwrap();
+
+        let st0 = set_cursor(&mut sess, 5, 0);
+        assert_eq!(st0.topline, 0);
+        assert_eq!(st0.cursor_row, 5);
+
+        // <C-e> scrolls viewport down by 1 line while keeping cursor row unchanged
+        let st1 = send_keys(&mut sess, "<C-e>");
+        assert_eq!(st1.topline, 1);
+        assert_eq!(st1.cursor_row, 5);
+
+        // 3<C-e> scrolls viewport down by 3 lines while keeping cursor row unchanged
+        let st2 = send_keys(&mut sess, "3<C-e>");
+        assert_eq!(st2.topline, 4);
+        assert_eq!(st2.cursor_row, 5);
+
+        // <C-e> past cursor pushes cursor down with viewport
+        let st3 = send_keys(&mut sess, "3<C-e>");
+        assert_eq!(st3.topline, 7);
+        assert!(st3.cursor_row >= 7);
+
+        // <C-y> scrolls viewport back up by 1 line
+        let st4 = send_keys(&mut sess, "<C-y>");
+        assert_eq!(st4.topline, 6);
+
+        // zt puts cursor line at top of viewport
+        let st5 = set_cursor(&mut sess, 15, 0);
+        assert_eq!(st5.cursor_row, 15);
+        let st6 = send_keys(&mut sess, "zt");
+        assert_eq!(st6.topline, 15);
+        assert_eq!(st6.cursor_row, 15);
+
+        // set_topline syncs Neovim viewport top row and returns updated state
+        let st7 = sess.set_topline(20).unwrap();
+        assert_eq!(st7.topline, 20);
+        assert_eq!(st7.cursor_row, 20);
+        let st8 = send_keys(&mut sess, "<C-e>");
+        assert_eq!(st8.topline, 21);
     }
 }
 

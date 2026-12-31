@@ -31,7 +31,8 @@
 ## Key Features
 
 - **True Neovim Embedding (`nvim --embed`)**: Embeds the real Neovim binary in the backend rather than emulating keybindings, supporting all Vim motions, text objects, macros, registers, Ex commands, and the existing plugin ecosystem.
-- **Instant Single-Pane Code View ↔ WYSIWYG Rendered View (`Ctrl+E`)**: Perform Vim motions directly as displayed even in a clean WYSIWYG state with raw Markdown syntax hidden.
+- **Instant Single-Pane Code View ↔ WYSIWYG Rendered View (`Ctrl+Shift+M`)**: Perform Vim motions directly as displayed even in a clean WYSIWYG state with raw Markdown syntax hidden. (Non-Markdown plain text files such as `.txt` open in code view by default and can still be switched with `--rendered` or `Ctrl+Shift+M`.)
+- **GFM Markdown Table Rendering**: Renders header styling, column alignments, proportional column widths, and inline formatting inside cells directly in rendered view, with automatic separator-row skipping, Normal-mode pipe cursor snapping, mouse/selection, and full Vim motion support (`hjkl`, `yy`, `dd`, etc.).
 - **Instant Markdown Projection & List Auto-Continuation**: In rendered view, typing `# Heading`, `**bold**`, `*italic*`, `~~strikethrough~~`, `` `code` ``, `- [ ] task`, or consecutive blockquotes (`>` including blank `>` separator lines) and moving lines or pressing `Esc` immediately renders WYSIWYG formatting; pressing `Enter` on lists (`-`, `1.`, `- [ ]`) or blockquotes (`>`) automatically continues the prefix on the next line.
 - **Fenced Code Blocks & Syntax Highlighting**: Renders ```` ```lang ... ``` ```` / `~~~` code blocks inside a styled box with the exact raw language string shown at the top right. Markdown parsing is disabled inside code blocks, and `highlight.js`-powered syntax highlighting works seamlessly alongside full Neovim cursor, selection, and WYSIWYG editing (moving the cursor onto a fence line reveals the raw fence for direct editing).
 - **Link Support**: `[text](url)` renders as a blue underlined link and opens in your browser with `Ctrl+Click`. Edit or insert links via "Format: Edit / Insert Link" in the Command Palette.
@@ -40,7 +41,7 @@
 - **Rich Yank & Paste**: Copying (`yy`, `yw`), cutting (`dd`, `dw`), and pasting (`p`) in rendered view preserves both inline formatting (`**bold**`, `*italic*`, `~~strikethrough~~`, inline code, etc.) and block formatting.
 - **Seamless CJK / Korean IME Support**: Provides inline preedit rendering during Korean IME composition on WebKitGTK / macOS / Windows, and cleanly commits composition and returns to Normal mode on `Esc`.
 - **Multi-Tab, Auto-Save & External File Watching**:
-  - Tab-based editing (`Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`/`Ctrl+PageDown`, `Ctrl+Shift+Tab`/`Ctrl+PageUp`), independent Neovim buffer and undo history per tab (cleared on initial load/reload), single-row tab bar with hidden scrollbar and auto-scrolling active tab, per-tab cursor and scroll position persistence, automatic viewport scrolling on cursor movement (with `scrolloff` margin), and non-blocking auto-save via debounce (1.5s), window blur, and periodic timer (30s).
+  - Tab-based editing (`Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`/`Ctrl+PageDown`, `Ctrl+Shift+Tab`/`Ctrl+PageUp`), independent Neovim buffer and undo history per tab (cleared on initial load/reload), single-row tab bar with hidden scrollbar and auto-scrolling active tab, per-tab cursor and scroll position persistence, automatic viewport scrolling on cursor movement (with `scrolloff` margin), Vim-native viewport scrolling (`Ctrl+E`/`Ctrl+Y`, `zz`/`zt`/`zb`), and non-blocking auto-save via debounce (1.5s), window blur, and periodic timer (30s).
   - Unsaved new documents (`untitled.md`) save by default to the current working directory (CWD) where the app was launched, automatically incrementing to `untitled-1.md`, `untitled-2.md`, etc. if a file already exists.
   - Detects external modifications from other editors or AI tools in real time, either auto-reloading or presenting a conflict resolution banner.
   - Tracks recently opened or saved files (`~/.config/mdvim/recent.json`) for quick reopening from the Command Palette (`Ctrl+Shift+P`).
@@ -247,7 +248,7 @@ Once built, packages are generated in the following directories per OS:
 
 | Shortcut | Mode | Description |
 |---|---|---|
-| `Ctrl + E` | Always (`always`) | **Toggle Single-Pane View**: Switch between WYSIWYG rendered view and raw Markdown code view |
+| `Ctrl + Shift + M` | Always (`always`) | **Toggle Single-Pane View**: Switch between WYSIWYG rendered view and raw Markdown code view |
 | `Ctrl + =` / `Ctrl + +` / `Cmd + =` | Always (`always`) | **Increase Font Size (`+1px`)**: Proportionally scale body, headings, and lists (`8px`–`36px`; includes Numpad `+` and `Ctrl/Cmd + Mouse Wheel Up`) |
 | `Ctrl + -` / `Cmd + -` | Always (`always`) | **Decrease Font Size (`-1px`)**: Proportionally shrink body, headings, and lists (includes Numpad `-` and `Ctrl/Cmd + Mouse Wheel Down`) |
 | `Ctrl + 0` / `Cmd + 0` | Always (`always`) | **Reset Font Size**: Restore `config.toml` default (`13px` if unset; includes Numpad `0`) |
@@ -278,10 +279,11 @@ Standard editor navigation and selection keys work consistently in both Normal/V
 | `Ctrl+←/→` (macOS `Option+←/→`) | Move left/right by word | — |
 | `Shift+Tab` | Outdent / decrease indentation level | Normal (`<<`), Insert (`<C-d>`), Visual (`<gv`) |
 | `Shift+Navigation` (`←/→/↑/↓/Home/End/PgUp/PgDn`, etc.) | Extend text selection | Enters/extends Visual (`v`) from Normal; enters Select from Insert (typing overwrites selection, plain navigation clears selection while staying in Insert) |
+| `Ctrl+E` / `Ctrl+Y`, `zz` / `zt` / `zb` | Vim viewport scrolling (Normal/Visual) | Cursor-anchored line scrolling (supports counts) and viewport redraw synced with Neovim `topline` (automatically skips collapsed HTML block continuation rows) |
 
 ### User Configuration (`config.toml`)
 
-Customize keybindings and editor settings (e.g., default `fontSize`, range `8`–`36`, default `13`) via a TOML file. User-defined shortcuts merge with and override defaults.
+Customize keybindings and editor settings (e.g., default `fontSize`, range `8`–`36`, default `13`) via a TOML file. User-defined shortcuts merge with and override defaults. On first launch, a commented default template (`config.example.toml`) is created automatically if missing; opening it via Command Palette `config.open` or the `mdvim config` CLI and saving hot-reloads settings without restarting the app.
 - **Linux / macOS**: `~/.config/mdvim/config.toml`
 - **Windows**: `%APPDATA%\mdvim\config.toml` (or `%USERPROFILE%\.config\mdvim\config.toml`)
 

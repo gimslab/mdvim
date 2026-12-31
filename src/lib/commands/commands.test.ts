@@ -11,7 +11,7 @@ describe('CommandRegistry', () => {
       titleKo: '뷰 모드 전환 (렌더링 ↔ 코드)',
       titleEn: 'Toggle View Mode (Rendered ↔ Code)',
       category: 'View',
-      defaultShortcut: 'Ctrl+E',
+      defaultShortcut: 'Ctrl+Shift+M',
       action: () => {
         executed = true;
         return 'ok';

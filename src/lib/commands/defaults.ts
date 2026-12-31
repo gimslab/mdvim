@@ -40,7 +40,7 @@ export function createDefaultRegistry(actions: {
       titleKo: '뷰 전환: 렌더링 뷰 ⟷ 코드 뷰 토글',
       titleEn: 'View: Toggle Rendered / Code View',
       category: 'View',
-      defaultShortcut: 'Ctrl+E',
+      defaultShortcut: 'Ctrl+Shift+M',
       action: () => actions.toggleViewMode(),
     },
     {

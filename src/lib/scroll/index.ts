@@ -125,6 +125,115 @@ export function measureCursorOffsetInPane(
   return targetRect.top - paneRect.top;
 }
 
+function getRectHeight(rect: Pick<DOMRect, 'top' | 'bottom'> & { height?: number }): number {
+  return rect.height ?? rect.bottom - rect.top;
+}
+
+/**
+ * Returns the 0-based `data-row` of the first visible line overlapping the top edge
+ * of `editorPaneEl`, or `null` when unavailable.
+ */
+export function measureTopVisibleRow(
+  editorPaneEl: HTMLElement | null | undefined
+): number | null {
+  if (!editorPaneEl) return null;
+  const paneRect = editorPaneEl.getBoundingClientRect();
+  const lineEls = editorPaneEl.querySelectorAll<HTMLElement>('.line[data-row]');
+  for (const el of lineEls) {
+    const rect = el.getBoundingClientRect();
+    if (getRectHeight(rect) <= 0) continue;
+    if (rect.bottom > paneRect.top + 1) {
+      const parsed = Number.parseInt(el.dataset.row ?? '', 10);
+      return Number.isNaN(parsed) ? null : parsed;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves `toplineRow` to a visible (non-collapsed, height > 0) row in `editorPaneEl`.
+ * Collapsed lines (such as `.html-block-continuation` with `display: none`) are skipped
+ * forward when `direction >= 0` or backward when `direction < 0`.
+ */
+export function resolveVisibleToplineRow(
+  editorPaneEl: HTMLElement | null | undefined,
+  toplineRow: number,
+  totalLines: number,
+  direction: 1 | -1 = 1
+): number {
+  if (!editorPaneEl || totalLines <= 0) return Math.max(0, toplineRow);
+  const clamped = Math.max(0, Math.min(totalLines - 1, toplineRow));
+  const isRowVisible = (row: number): boolean => {
+    const el = editorPaneEl.querySelector<HTMLElement>(`.line[data-row="${row}"]`);
+    if (!el) return false;
+    return getRectHeight(el.getBoundingClientRect()) > 0;
+  };
+
+  if (isRowVisible(clamped)) return clamped;
+
+  const step = direction < 0 ? -1 : 1;
+  for (let r = clamped + step; r >= 0 && r < totalLines; r += step) {
+    if (isRowVisible(r)) return r;
+  }
+  // Fallback in opposite direction if boundary only contains collapsed rows
+  for (let r = clamped - step; r >= 0 && r < totalLines; r -= step) {
+    if (isRowVisible(r)) return r;
+  }
+  return clamped;
+}
+
+/**
+ * Scrolls `editorPaneEl` so that the line with `data-row={toplineRow}` sits at the top
+ * of the viewport (matching Neovim's `line('w0')` for `<C-e>`, `<C-y>`, `zz`, `zt`, `zb`).
+ * Hidden/collapsed rows (`display: none`) are resolved to the nearest visible row in `direction`.
+ * Snaps to `scrollTop = 0` when the resolved row is `0`, and only nudges if the cursor falls
+ * completely outside the viewport bounds (`scrollMargin = 0`).
+ */
+export function scrollEditorToTopline(
+  editorPaneEl: HTMLElement | undefined | null,
+  toplineRow: number,
+  cursorRow: number,
+  totalLines: number,
+  direction: 1 | -1 = 1
+): void {
+  if (!editorPaneEl) return;
+  if (editorPaneEl.clientHeight <= 0 || editorPaneEl.scrollHeight <= editorPaneEl.clientHeight) {
+    if (editorPaneEl.scrollTop !== 0) {
+      editorPaneEl.scrollTop = 0;
+    }
+    return;
+  }
+
+  const maxScrollTop = Math.max(0, editorPaneEl.scrollHeight - editorPaneEl.clientHeight);
+  const effectiveRow = resolveVisibleToplineRow(editorPaneEl, toplineRow, totalLines, direction);
+  if (effectiveRow <= 0) {
+    if (editorPaneEl.scrollTop !== 0) {
+      editorPaneEl.scrollTop = 0;
+    }
+    scrollEditorCursorIntoView(editorPaneEl, cursorRow, totalLines, 0);
+    return;
+  }
+
+  const targetEl = editorPaneEl.querySelector<HTMLElement>(`.line[data-row="${effectiveRow}"]`);
+  if (!targetEl) {
+    scrollEditorCursorIntoView(editorPaneEl, cursorRow, totalLines);
+    return;
+  }
+
+  const paneRect = editorPaneEl.getBoundingClientRect();
+  const targetRect = targetEl.getBoundingClientRect();
+  if (getRectHeight(targetRect) <= 0) {
+    scrollEditorCursorIntoView(editorPaneEl, cursorRow, totalLines, 0);
+    return;
+  }
+  const rawNext = editorPaneEl.scrollTop + (targetRect.top - paneRect.top);
+  const nextScrollTop = Math.max(0, Math.min(maxScrollTop, Math.round(rawNext)));
+  if (nextScrollTop !== editorPaneEl.scrollTop) {
+    editorPaneEl.scrollTop = nextScrollTop;
+  }
+  scrollEditorCursorIntoView(editorPaneEl, cursorRow, totalLines, 0);
+}
+
 /**
  * Measures the active cursor element (or active line fallback) inside `editorPaneEl`
  * and updates `editorPaneEl.scrollTop` immediately if the cursor is outside the
