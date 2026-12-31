@@ -22,5 +22,6 @@ Thumbs.db
 untitled*.md
 *.key
 
-# Local AI instructions
+# Local AI instructions & session logs
 AGENTS.md
+ai-session/
