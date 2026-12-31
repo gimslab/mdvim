@@ -25,3 +25,4 @@ untitled*.md
 # Local AI instructions & session logs
 AGENTS.md
 ai-session/
+.aiws
