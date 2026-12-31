@@ -21,3 +21,6 @@ src-tauri/gen/
 Thumbs.db
 untitled*.md
 *.key
+
+# Local AI instructions
+AGENTS.md
