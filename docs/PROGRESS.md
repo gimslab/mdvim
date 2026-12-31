@@ -156,6 +156,7 @@
 
 | 날짜 | 주요 변경 내용 | 관련 커밋 |
 |---|---|---|
+| 2026-12-31 | macOS 배포 스크립트(`scripts/deploy-mac.sh`) 빌드 전 `npm install` 단계 추가(신규 의존성 추가 시 빌드 실패 방지 및 기존 패키지 증분 유지) | `866d9c9` |
 | 2026-12-31 | 뷰 전환 단축키(`view.toggleMode`) `Ctrl+E` → `Ctrl+Shift+M` 변경(리눅스 IBus `Ctrl+Shift+E` 충돌 회피 및 Vim `<C-e>` 복원) 및 Neovim `topline` 기반 뷰포트 스크롤(`Ctrl+E`/`Ctrl+Y`, `zz`/`zt`/`zb`, 숨겨진 HTML 블록 연속 줄 건너뛰기, 수동 스크롤 재동기화) 구현 | — |
 | 2026-12-31 | 펜스드 코드 블록(```` ``` ````, `~~~`) 박스 렌더링·우측 상단 원문 언어 라벨·내부 마크다운 비활성화·WYSIWYG 편집·`highlight.js` 구문 강조 구현 및 연속 인용문(`>`) 빈 구분 줄 단일 블록 렌더링 수정 | `2019fb9` |
 | 2026-12-31 | CommonMark 4.6 HTML 블록 안전 렌더링(`sanitize.ts` allowlist sanitizer, 읽기 전용 보호, 태그 전용 줄 건너뛰기, `Ctrl+M` 블록 전체 원문 편집) 구현 | `a8f3211` |
