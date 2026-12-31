@@ -409,7 +409,11 @@
         if (mc?.b) classes.push('bold-run');
         if (mc?.i) classes.push('italic-run');
         if (mc?.s) classes.push('strike-run');
-        if (mc?.code) classes.push('code-run');
+        if (mc?.code) {
+          classes.push('code-run');
+          if (!modelChars?.[colIdx - 1]?.code) classes.push('code-run-start');
+          if (!modelChars?.[colIdx + 1]?.code) classes.push('code-run-end');
+        }
         if (mc?.href) classes.push('link-run');
         if (activeTab.mdModel[rowIdx]?.revealed) classes.push('raw-run');
         if (keymapSel?.is_select) {
@@ -3724,9 +3728,19 @@
     font-family: 'D2Coding ligature', 'D2Coding', 'JetBrains Mono', monospace;
     background: #f1f5f9;
     color: #be123c;
-    padding: 1px 4px;
-    border-radius: 4px;
+    padding: 1px 0;
+    border-radius: 0;
     font-size: 0.92em;
+  }
+  .code-run-start {
+    padding-left: 4px;
+    border-top-left-radius: 4px;
+    border-bottom-left-radius: 4px;
+  }
+  .code-run-end {
+    padding-right: 4px;
+    border-top-right-radius: 4px;
+    border-bottom-right-radius: 4px;
   }
   .visual-sel,
   .selection-run {
