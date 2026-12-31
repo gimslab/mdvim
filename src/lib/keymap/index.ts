@@ -341,7 +341,10 @@ export function isCellSelected(
 }
 
 export function computePaletteNextIndex(
-  e: Pick<KeyEventLike, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
+  e: Pick<KeyEventLike, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'> & {
+    code?: string;
+    keyCode?: number;
+  },
   currentIndex: number,
   totalItems: number,
   pageSize: number,
@@ -351,16 +354,28 @@ export function computePaletteNextIndex(
   const safePageSize = Math.max(1, Math.floor(pageSize));
   const clampedCurrent = Math.max(0, Math.min(totalItems - 1, currentIndex));
 
-  if (e.key === 'ArrowDown') {
+  const isCtrlOnly = e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
+
+  if (
+    e.key === 'ArrowDown' ||
+    e.code === 'ArrowDown' ||
+    e.keyCode === 40 ||
+    (isCtrlOnly && (e.key === 'n' || e.key === 'N' || e.code === 'KeyN'))
+  ) {
     return (clampedCurrent + 1) % totalItems;
   }
-  if (e.key === 'ArrowUp') {
+  if (
+    e.key === 'ArrowUp' ||
+    e.code === 'ArrowUp' ||
+    e.keyCode === 38 ||
+    (isCtrlOnly && (e.key === 'p' || e.key === 'P' || e.code === 'KeyP'))
+  ) {
     return (clampedCurrent - 1 + totalItems) % totalItems;
   }
-  if (e.key === 'PageDown') {
+  if (e.key === 'PageDown' || e.code === 'PageDown' || e.keyCode === 34) {
     return Math.min(totalItems - 1, clampedCurrent + safePageSize);
   }
-  if (e.key === 'PageUp') {
+  if (e.key === 'PageUp' || e.code === 'PageUp' || e.keyCode === 33) {
     return Math.max(0, clampedCurrent - safePageSize);
   }
   if (e.key === 'Home') {

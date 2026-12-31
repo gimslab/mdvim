@@ -153,6 +153,7 @@
 
 | 날짜 | 주요 변경 내용 | 관련 커밋 |
 |---|---|---|
+| 2026-12-31 | 커맨드 팔레트 필터링 목록 키보드 탐색 보강(`window` capture 단계 `keydown`, IME/WebKitGTK `code`/`keyCode` 폴백, `Ctrl+N`/`Ctrl+P`, `Enter` IME 조합 가드, `onpointermove` 호버 간섭 방지) 및 선택 항목 고대비 하이라이트(`#dbeafe` + 좌측 액센트 바) 개선 | — |
 | 2026-12-31 | GFM 마크다운 표(Table) 렌더링 구현(`computeTableLayout`, 헤더/열 정렬/비례 열 너비/셀 인라인 서식, 구분선 행 자동 건너뜀·Normal 모드 파이프 커서 스냅·마우스 히트 테스트 제외) | — |
 | 2026-12-26 | 탭별 독립 Neovim 버퍼 및 초기 로드/리로드 시 undo 초기화(`u` 입력 시 내용 삭제 방지), 탭 바 스크롤바 숨김·활성 탭 자동 스크롤·휠 가로 스크롤, `Ctrl+PageDown`/`Ctrl+PageUp` 탭 전환 단축키, `scripts/dev.sh` 추가 | `d1d4e30` |
 | 2026-12-26 | 앱 최초 실행 시 빈 문서 시작, 상단 툴바 버튼 기본 숨김(`showToolbar = false`, `view.toggleToolbar`), 다중 탭 한 줄 고정(말줄임·가로 스크롤) 구현 | `ccfe06c` |

@@ -235,6 +235,7 @@ Vim 표준 모션(`hjkl`, `0`, `^`, `$`, `gg`, `G`, `Ctrl+F/B/D/U` 등)과 별�
 - **커맨드 팔레트**:
   - 기본 단축키 `Ctrl+Shift+P`(macOS `Cmd+Shift+P`) 또는 Vim Normal 모드 단축키 / `:Commands`로 호출합니다.
   - 한국어/영어 제목 및 커맨드 ID에 대한 실시간 검색(Fuzzy/Substring)을 지원하며, 각 커맨드에 설정된 현재 단축키 배지를 함께 표시합니다.
+  - 검색어 입력 전후 모두 `↑`/`↓`, `Ctrl+N`/`Ctrl+P`, `PageUp`/`PageDown`, `Ctrl+Home`/`Ctrl+End`로 필터링된 목록을 탐색할 수 있으며, IME 조합 중 `Enter` 오실행 방지, 실제 포인터 이동 시에만 호버 선택 갱신, 고대비 선택 하이라이트(배경 강조 + 좌측 액센트 바)를 제공합니다.
 - **자유로운 사용자 단축키 및 설정 관리 (`config.toml`)**:
   - 사용자는 모든 등록된 커맨드에 대해 원하는 키 조합과 활성 모드 조건(`when = "normal" | "insert" | "visual" | "always"`)을 자유롭게 지정할 수 있습니다.
   - 최초 실행 시 `~/.config/mdvim/config.toml`이 없으면 모든 설정 항목이 주석 처리된 기본 템플릿(`config.example.toml` 기반)을 자동 생성하며, 커맨드 팔레트 `config.open`(설정 파일 열기)으로 열어 저장하면 앱 재시작 없이 즉시 반영(핫 리로드)됩니다.

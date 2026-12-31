@@ -17,6 +17,8 @@
   let selectedIndex = $state(0);
   let inputEl: HTMLInputElement | undefined = $state();
   let listEl: HTMLDivElement | undefined = $state();
+  let lastPointerX = -1;
+  let lastPointerY = -1;
 
   let filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
@@ -41,6 +43,14 @@
   });
 
   $effect(() => {
+    if (filtered.length === 0) {
+      if (selectedIndex !== 0) selectedIndex = 0;
+    } else if (selectedIndex >= filtered.length) {
+      selectedIndex = filtered.length - 1;
+    }
+  });
+
+  $effect(() => {
     const idx = selectedIndex;
     void filtered.length;
     if (!listEl) return;
@@ -51,12 +61,17 @@
   });
 
   onMount(() => {
+    window.addEventListener('keydown', handleKeyDown, true);
     tick().then(() => inputEl?.focus());
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
   });
 
   function handleKeyDown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.preventDefault();
+      e.stopPropagation();
       onClose();
       return;
     }
@@ -77,17 +92,27 @@
     );
     if (nextIdx !== null) {
       e.preventDefault();
+      e.stopPropagation();
       selectedIndex = nextIdx;
       return;
     }
 
     if (e.key === 'Enter') {
+      if (e.isComposing || e.keyCode === 229) return;
       e.preventDefault();
+      e.stopPropagation();
       const target = filtered[selectedIndex];
       if (target) {
         onExecute(target);
       }
     }
+  }
+
+  function handleItemPointerMove(e: PointerEvent, idx: number) {
+    if (e.clientX === lastPointerX && e.clientY === lastPointerY) return;
+    lastPointerX = e.clientX;
+    lastPointerY = e.clientY;
+    selectedIndex = idx;
   }
 
   function handleSelect(cmd: CommandDefinition) {
@@ -105,8 +130,9 @@
         bind:value={query}
         class="palette-input"
         type="text"
+        autocomplete="off"
+        spellcheck="false"
         placeholder={locale === 'ko' ? '명령어 검색 (예: 뷰, 탭, 굵게, view, tab...)' : 'Type a command to run...'}
-        onkeydown={handleKeyDown}
       />
     </div>
 
@@ -122,7 +148,7 @@
           <div
             class="palette-item {idx === selectedIndex ? 'selected' : ''}"
             onclick={() => handleSelect(cmd)}
-            onmouseenter={() => (selectedIndex = idx)}
+            onpointermove={(e) => handleItemPointerMove(e, idx)}
           >
             <div class="item-left">
               <span class="category-tag">{cmd.category}</span>
@@ -221,7 +247,22 @@
   }
 
   .palette-item.selected {
-    background: #eff6ff;
+    background: #dbeafe;
+    box-shadow: inset 3px 0 0 #2563eb;
+  }
+
+  .palette-item.selected .cmd-title {
+    color: #1e3a8a;
+    font-weight: 600;
+  }
+
+  .palette-item.selected .category-tag {
+    background: #bfdbfe;
+    color: #1e40af;
+  }
+
+  .palette-item.selected .cmd-id {
+    color: #3b82f6;
   }
 
   .item-left {

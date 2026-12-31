@@ -339,4 +339,25 @@ describe('computePaletteNextIndex', () => {
     expect(computePaletteNextIndex({ ...baseEvent, ctrlKey: true, key: 'Home' }, 4, 20, 6, 3)).toBe(0);
     expect(computePaletteNextIndex({ ...baseEvent, metaKey: true, key: 'End' }, 4, 20, 6, 3)).toBe(19);
   });
+
+  it('navigates filtered options when query is non-empty, including IME Process keys and Ctrl+N/P', () => {
+    expect(computePaletteNextIndex({ ...baseEvent, key: 'ArrowDown' }, 0, 5, 6, 2)).toBe(1);
+    expect(computePaletteNextIndex({ ...baseEvent, key: 'ArrowUp' }, 0, 5, 6, 2)).toBe(4);
+    expect(computePaletteNextIndex({ ...baseEvent, key: 'PageDown' }, 1, 10, 4, 2)).toBe(5);
+    expect(computePaletteNextIndex({ ...baseEvent, key: 'PageUp' }, 3, 10, 4, 2)).toBe(0);
+
+    // IME / WebKitGTK fallback (e.key === 'Process' or 'Unidentified' with e.code / e.keyCode)
+    expect(computePaletteNextIndex({ ...baseEvent, key: 'Process', code: 'ArrowDown' }, 0, 5, 6, 2)).toBe(1);
+    expect(computePaletteNextIndex({ ...baseEvent, key: 'Process', code: 'ArrowUp' }, 0, 5, 6, 2)).toBe(4);
+    expect(computePaletteNextIndex({ ...baseEvent, key: 'Process', code: 'PageDown' }, 1, 10, 4, 2)).toBe(5);
+    expect(computePaletteNextIndex({ ...baseEvent, key: 'Process', code: 'PageUp' }, 3, 10, 4, 2)).toBe(0);
+    expect(computePaletteNextIndex({ ...baseEvent, key: 'Unidentified', code: 'ArrowDown' }, 0, 5, 6, 2)).toBe(1);
+    expect(computePaletteNextIndex({ ...baseEvent, key: 'Unidentified', keyCode: 40 }, 1, 5, 6, 2)).toBe(2);
+    expect(computePaletteNextIndex({ ...baseEvent, key: 'Unidentified', code: 'ArrowUp' }, 0, 5, 6, 2)).toBe(4);
+    expect(computePaletteNextIndex({ ...baseEvent, key: 'Unidentified', keyCode: 38 }, 2, 5, 6, 2)).toBe(1);
+
+    // Vim-friendly Ctrl+N / Ctrl+P
+    expect(computePaletteNextIndex({ ...baseEvent, ctrlKey: true, key: 'n', code: 'KeyN' }, 1, 5, 6, 2)).toBe(2);
+    expect(computePaletteNextIndex({ ...baseEvent, ctrlKey: true, key: 'p', code: 'KeyP' }, 0, 5, 6, 2)).toBe(4);
+  });
 });

@@ -249,7 +249,7 @@ macOS에서는 `.app` 번들 또는 `.dmg` 이미지를 생성할 수 있습니�
 | `Ctrl + =` / `Ctrl + +` / `Cmd + =` | 항상 (`always`) | **폰트 크기 확대 (`+1px`)**: 에디터 본문·제목·목록을 비례 확대 (`8px`~`36px`, Numpad `+` 및 에디터 영역 `Ctrl/Cmd + 마우스 휠 위로` 포함) |
 | `Ctrl + -` / `Cmd + -` | 항상 (`always`) | **폰트 크기 축소 (`-1px`)**: 에디터 본문·제목·목록을 비례 축소 (Numpad `-` 및 에디터 영역 `Ctrl/Cmd + 마우스 휠 아래로` 포함) |
 | `Ctrl + 0` / `Cmd + 0` | 항상 (`always`) | **폰트 크기 초기화**: `config.toml` 기본값(미설정 시 `13px`)으로 복귀 (Numpad `0` 포함) |
-| `Ctrl + Shift + P` / `F1` | 항상 (`always`) | **커맨드 팔레트**: 전체 명령어 및 최근 파일 검색·실행 (한국어/영어 지원) |
+| `Ctrl + Shift + P` / `F1` | 항상 (`always`) | **커맨드 팔레트**: 전체 명령어 및 최근 파일 검색·실행 (한국어/영어 지원, `↑`/`↓`·`Ctrl+N`/`Ctrl+P`·`PageUp`/`PageDown`·`Ctrl+Home`/`Ctrl+End` 목록 탐색) |
 | `Ctrl + T` | 항상 (`always`) | **새 탭**: 새 문서 열기 (`untitled.md`, 중복 시 `untitled-N.md`) |
 | `Ctrl + W` | 항상 (`always`) | **탭 닫기**: 현재 활성 탭 닫기 |
 | `Ctrl + Q` / `Cmd + Q` / `Alt + F4` | 항상 (`always`) | **앱 종료**: 열린 변경사항을 자동 저장하고 `mdvim` 애플리케이션 종료 |

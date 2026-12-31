@@ -249,7 +249,7 @@ Once built, packages are generated in the following directories per OS:
 | `Ctrl + =` / `Ctrl + +` / `Cmd + =` | Always (`always`) | **Increase Font Size (`+1px`)**: Proportionally scale body, headings, and lists (`8px`–`36px`; includes Numpad `+` and `Ctrl/Cmd + Mouse Wheel Up`) |
 | `Ctrl + -` / `Cmd + -` | Always (`always`) | **Decrease Font Size (`-1px`)**: Proportionally shrink body, headings, and lists (includes Numpad `-` and `Ctrl/Cmd + Mouse Wheel Down`) |
 | `Ctrl + 0` / `Cmd + 0` | Always (`always`) | **Reset Font Size**: Restore `config.toml` default (`13px` if unset; includes Numpad `0`) |
-| `Ctrl + Shift + P` / `F1` | Always (`always`) | **Command Palette**: Search and run all commands and recent files (supports Korean & English) |
+| `Ctrl + Shift + P` / `F1` | Always (`always`) | **Command Palette**: Search and run all commands and recent files (supports Korean & English, list navigation via `↑`/`↓`, `Ctrl+N`/`Ctrl+P`, `PageUp`/`PageDown`, `Ctrl+Home`/`Ctrl+End`) |
 | `Ctrl + T` | Always (`always`) | **New Tab**: Open a new document (`untitled.md`, or `untitled-N.md` if taken) |
 | `Ctrl + W` | Always (`always`) | **Close Tab**: Close the active tab |
 | `Ctrl + Q` / `Cmd + Q` / `Alt + F4` | Always (`always`) | **Quit App**: Auto-save open changes and exit `mdvim` |
