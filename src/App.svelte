@@ -37,6 +37,7 @@
     resolveTableSeparatorSkipRow,
     snapTableNormalCursorCol,
     formatInlineTitle,
+    defaultViewModeForFile,
     type ProjectedLine,
     type StyledChar,
     type LineListMeta,
@@ -1402,7 +1403,7 @@
       const viewMode: 'rendered' | 'code' =
         f.view_mode === 'code' || f.view_mode === 'rendered'
           ? f.view_mode
-          : 'rendered';
+          : defaultViewModeForFile(f.path || f.title, Boolean(f.is_stdin));
       const mdModel = parseMarkdown(f.content);
       const pos = resolveEntryCursor(mdModel, viewMode, f);
       const title =
@@ -1653,7 +1654,7 @@
         id: `tab-${Date.now()}`,
         title: fileName,
         path: resolvedPath,
-        viewMode: current?.viewMode || 'rendered',
+        viewMode: defaultViewModeForFile(resolvedPath),
         mdModel: parseMarkdown(content),
         dirty: false,
         lastMtimeMs: res.mtime_ms,

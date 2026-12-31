@@ -9,6 +9,8 @@ import {
   computeTableLayout,
   resolveTableSeparatorSkipRow,
   snapTableNormalCursorCol,
+  isMarkdownFileName,
+  defaultViewModeForFile,
   revealLine,
 } from './index';
 
@@ -547,6 +549,22 @@ describe('paste and blockwise projection helpers', () => {
     expect(snapTableNormalCursorCol(cells, 0, 2, 0, 16)).toBe(13);
     // Inside cell content stays unchanged
     expect(snapTableNormalCursorCol(cells, 0, 2, 0, 3)).toBe(3);
+  });
+
+  it('defaults non-markdown files to code view and markdown files to rendered view', () => {
+    expect(isMarkdownFileName('README.md')).toBe(true);
+    expect(isMarkdownFileName('/tmp/notes.MARKDOWN')).toBe(true);
+    expect(isMarkdownFileName('C:\\docs\\guide.mdx')).toBe(true);
+    expect(isMarkdownFileName('notes.txt')).toBe(false);
+    expect(isMarkdownFileName('/tmp/.git/COMMIT_EDITMSG')).toBe(false);
+    expect(isMarkdownFileName('config.toml')).toBe(false);
+
+    expect(defaultViewModeForFile('README.md')).toBe('rendered');
+    expect(defaultViewModeForFile('/path/to/plain.txt')).toBe('code');
+    expect(defaultViewModeForFile('/path/to/data.json')).toBe('code');
+    expect(defaultViewModeForFile('/tmp/COMMIT_EDITMSG')).toBe('code');
+    expect(defaultViewModeForFile(null, true)).toBe('rendered');
+    expect(defaultViewModeForFile('', false)).toBe('rendered');
   });
 });
 

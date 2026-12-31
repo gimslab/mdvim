@@ -626,6 +626,23 @@ export function formatInlineTitle(tabTitle: string, isStdin = false): string | n
   return stripped.length > 0 ? stripped : trimmed;
 }
 
+const MARKDOWN_EXT_RE = /\.(?:md|markdown|mdown|mkd|mkdn|mdx)$/i;
+
+export function isMarkdownFileName(pathOrName: string | null | undefined): boolean {
+  if (!pathOrName) return false;
+  const base = pathOrName.trim().split(/[/\\]/).pop() ?? '';
+  return MARKDOWN_EXT_RE.test(base);
+}
+
+export function defaultViewModeForFile(
+  pathOrName: string | null | undefined,
+  isStdin = false
+): 'rendered' | 'code' {
+  if (isStdin) return 'rendered';
+  if (!pathOrName || !pathOrName.trim()) return 'rendered';
+  return isMarkdownFileName(pathOrName) ? 'rendered' : 'code';
+}
+
 export type TableAlignment = 'left' | 'center' | 'right';
 
 export interface TableCellSpan {
