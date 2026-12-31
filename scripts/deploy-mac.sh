@@ -39,6 +39,9 @@ if [[ "$DO_PULL" == true ]]; then
   git pull --ff-only
 fi
 
+echo "==> Installing dependencies..."
+npm install
+
 echo "==> Building macOS app bundle..."
 npm run tauri build -- --bundles app
 
