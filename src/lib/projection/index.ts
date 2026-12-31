@@ -18,11 +18,16 @@ export interface ProjectedLine {
 // CommonMark 4.1 Thematic breaks: 0-3 leading spaces, 3+ matching -, *, or _ (with optional spaces/tabs between/after), 4+ leading spaces or leading tab is NOT a thematic break.
 export const HR_RE = /^ {0,3}(?:-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,}|_(?:[ \t]*_){2,})[ \t]*$/;
 // CommonMark 4.2 ATX headings & 5.1 Block quotes allow 0-3 leading spaces; lists allow indentation for sublists.
-const PREFIX_RE = /^(?:( {0,3}(?:#{1,6} |>+ ))|([ \t]*(?:[-*+] \[[ xX]\] |[-*+] |\d+\. )))/;
+const PREFIX_RE = /^(?:( {0,3}(?:#{1,6} |>+(?: |$)))|([ \t]*(?:[-*+] \[[ xX]\] |[-*+] |\d+\. )))/;
+const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/;
 const INLINE_TOKEN_RE = /(\*\*(.+?)\*\*|~~(.+?)~~|`([^`]+)`|\*([^*]+)\*|\[([^\]]+)\]\(([^)\s]+)\))/g;
 
 export function isHorizontalRulePrefix(prefix: string): boolean {
   return HR_RE.test(prefix);
+}
+
+export function isQuotePrefix(prefix: string): boolean {
+  return /^ {0,3}>+ ?$/.test(prefix);
 }
 
 export function parseLine(raw: string): ProjectedLine {
@@ -69,8 +74,48 @@ export function parseLine(raw: string): ProjectedLine {
   return { prefix, chars, raw, dirty: false };
 }
 
+export function parsePlainLine(raw: string): ProjectedLine {
+  return {
+    prefix: '',
+    chars: Array.from(raw).map((c) => ({ c, b: false, i: false, s: false, code: false })),
+    raw,
+    dirty: false,
+  };
+}
+
 export function parseMarkdown(text: string): ProjectedLine[] {
-  return text.split('\n').map(parseLine);
+  const rawLines = text.split('\n');
+  const result: ProjectedLine[] = [];
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  for (const raw of rawLines) {
+    if (inFence) {
+      result.push(parsePlainLine(raw));
+      const closeRe = new RegExp(`^ {0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
+      if (closeRe.test(raw)) {
+        inFence = false;
+      }
+      continue;
+    }
+
+    const fenceMatch = FENCE_OPEN_RE.exec(raw);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (marker[0] === '~' || !raw.slice(fenceMatch[0].length).includes('`')) {
+        inFence = true;
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+        result.push(parsePlainLine(raw));
+        continue;
+      }
+    }
+
+    result.push(parseLine(raw));
+  }
+
+  return result;
 }
 
 export function projectLines(model: ProjectedLine[]): string[] {
@@ -87,7 +132,11 @@ export function serializeLine(l: ProjectedLine): string {
     if (l.chars.length === 0) return l.prefix;
     // If user typed characters onto an HR line, drop the HR prefix and serialize the characters
   }
-  let out = isHorizontalRulePrefix(l.prefix) ? '' : l.prefix;
+  let out = isHorizontalRulePrefix(l.prefix)
+    ? ''
+    : l.chars.length > 0 && isQuotePrefix(l.prefix) && !l.prefix.endsWith(' ')
+      ? `${l.prefix} `
+      : l.prefix;
   let idx = 0;
   const cs = l.chars;
   while (idx < cs.length) {
@@ -380,6 +429,7 @@ export function reparseCompletedLines(
 
   const hasRevealed = nextModel.some((l) => l.revealed);
   const htmlRanges = hasRevealed ? detectHtmlBlockRanges(nextModel) : [];
+  const codeBlockLayout = computeCodeBlockLayout(nextModel);
 
   for (let i = 0; i < nextModel.length; i++) {
     const isCurrentInsertLine = newMode.startsWith('i') && i === newRow;
@@ -393,7 +443,7 @@ export function reparseCompletedLines(
     }
 
     const rawLine = serializeLine(nextModel[i]);
-    const reparsed = parseLine(rawLine);
+    const reparsed = codeBlockLayout[i] ? parsePlainLine(rawLine) : parseLine(rawLine);
     const oldVisible = nextModel[i].chars.map((x) => x.c).join('');
     const newVisible = reparsed.chars.map((x) => x.c).join('');
 
@@ -441,13 +491,14 @@ export function reparsePastedLines(
   let bufferChanged = false;
   let newCursorCol = cursorCol;
   const nextModel = [...model];
+  const codeBlockLayout = computeCodeBlockLayout(nextModel);
 
   for (let i = from; i <= to; i++) {
     const cur = nextModel[i];
     if (!cur || cur.revealed || !cur.dirty) continue;
 
     const rawLine = serializeLine({ ...cur, dirty: true });
-    const reparsed = parseLine(rawLine);
+    const reparsed = codeBlockLayout[i] ? parsePlainLine(rawLine) : parseLine(rawLine);
     const oldVisible = cur.chars.map((x) => x.c).join('');
     const newVisible = reparsed.chars.map((x) => x.c).join('');
 
@@ -837,12 +888,110 @@ function computeColumnWeights(
  * Computes GFM table layout metadata for every line in the projected document model.
  * Non-table lines and `revealed` lines map to `null`.
  */
+export interface LineCodeBlockMeta {
+  blockId: number;
+  role: 'fence-open' | 'body' | 'fence-close';
+  lang: string;
+  startRow: number;
+  endRow: number;
+  isFirstBody: boolean;
+  isLastBody: boolean;
+}
+
+/**
+ * Computes CommonMark 4.5 fenced code block metadata for every line in the projected document model.
+ * Non-code-block lines map to `null`.
+ */
+export function computeCodeBlockLayout(model: ProjectedLine[]): (LineCodeBlockMeta | null)[] {
+  const result: (LineCodeBlockMeta | null)[] = new Array(model.length).fill(null);
+  let blockId = 0;
+  let i = 0;
+
+  while (i < model.length) {
+    const raw = serializeLine(model[i]);
+    const fenceMatch = FENCE_OPEN_RE.exec(raw);
+    if (!fenceMatch) {
+      i++;
+      continue;
+    }
+    const marker = fenceMatch[1];
+    const infoRaw = raw.slice(fenceMatch[0].length);
+    if (marker[0] === '`' && infoRaw.includes('`')) {
+      i++;
+      continue;
+    }
+
+    const fenceChar = marker[0];
+    const fenceLen = marker.length;
+    const lang = infoRaw.trim();
+    const closeRe = new RegExp(`^ {0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
+    const startRow = i;
+    let endRow = model.length - 1;
+    let hasClose = false;
+
+    for (let j = i + 1; j < model.length; j++) {
+      if (closeRe.test(serializeLine(model[j]))) {
+        endRow = j;
+        hasClose = true;
+        break;
+      }
+    }
+
+    const currentBlockId = ++blockId;
+    const firstBodyRow = startRow + 1;
+    const lastBodyRow = hasClose ? endRow - 1 : endRow;
+
+    result[startRow] = {
+      blockId: currentBlockId,
+      role: 'fence-open',
+      lang,
+      startRow,
+      endRow,
+      isFirstBody: false,
+      isLastBody: false,
+    };
+
+    for (let r = firstBodyRow; r <= lastBodyRow; r++) {
+      result[r] = {
+        blockId: currentBlockId,
+        role: 'body',
+        lang,
+        startRow,
+        endRow,
+        isFirstBody: r === firstBodyRow,
+        isLastBody: r === lastBodyRow,
+      };
+    }
+
+    if (hasClose) {
+      result[endRow] = {
+        blockId: currentBlockId,
+        role: 'fence-close',
+        lang,
+        startRow,
+        endRow,
+        isFirstBody: false,
+        isLastBody: false,
+      };
+    }
+
+    i = endRow + 1;
+  }
+
+  return result;
+}
+
 export function computeTableLayout(model: ProjectedLine[]): (LineTableMeta | null)[] {
   const result: (LineTableMeta | null)[] = new Array(model.length).fill(null);
+  const codeBlockLayout = computeCodeBlockLayout(model);
   let tableId = 0;
   let i = 0;
 
   while (i < model.length - 1) {
+    if (codeBlockLayout[i] || codeBlockLayout[i + 1]) {
+      i++;
+      continue;
+    }
     const headerLine = model[i];
     const sepLine = model[i + 1];
     const effectiveHeader = headerLine.revealed ? parseLine(serializeLine(headerLine)) : headerLine;
@@ -866,6 +1015,7 @@ export function computeTableLayout(model: ProjectedLine[]): (LineTableMeta | nul
     const bodyCellsList: TableCellSpan[][] = [];
     let j = i + 2;
     while (j < model.length) {
+      if (codeBlockLayout[j]) break;
       const bodyLine = model[j];
       const effectiveBody = bodyLine.revealed ? parseLine(serializeLine(bodyLine)) : bodyLine;
       const bodyCells = splitTableRowSpans(effectiveBody);
@@ -1052,7 +1202,6 @@ const HTML_VOID_TAGS = new Set([
   'input', 'link', 'meta', 'param', 'source', 'track', 'wbr',
 ]);
 
-const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/;
 const HTML_COMMENT_START_RE = /^ {0,3}<!--/;
 const HTML_BLOCK_TAG_OPEN_RE = /^ {0,3}<([a-zA-Z][a-zA-Z0-9-]*)(?:[\s/>]|$)/;
 

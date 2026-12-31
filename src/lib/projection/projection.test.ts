@@ -7,6 +7,7 @@ import {
   applyProjected,
   reparseCompletedLines,
   computeTableLayout,
+  computeCodeBlockLayout,
   computeHtmlBlockLayout,
   findHtmlBlockRange,
   resolveHtmlSkipRow,
@@ -14,6 +15,7 @@ import {
   resolveTableSeparatorSkipRow,
   snapTableNormalCursorCol,
   isMarkdownFileName,
+  isQuotePrefix,
   defaultViewModeForFile,
   revealLine,
 } from './index';
@@ -766,6 +768,134 @@ describe('paste and blockwise projection helpers', () => {
     // Safety net in Insert mode blocks everything except <Esc> and <C-c>
     expect(isBlockedKeyOnRenderedHtml('a', 'i')).toBe(true);
     expect(isBlockedKeyOnRenderedHtml('<Esc>', 'i')).toBe(false);
+  });
+
+  it('parses empty blockquote lines as quote prefixes and keeps consecutive quote blocks seamless', () => {
+    const emptyQuotes = parseMarkdown('>\n>>\n   >\n    >');
+    expect(emptyQuotes[0].prefix).toBe('>');
+    expect(emptyQuotes[0].chars).toEqual([]);
+    expect(isQuotePrefix(emptyQuotes[0].prefix)).toBe(true);
+
+    expect(emptyQuotes[1].prefix).toBe('>>');
+    expect(emptyQuotes[1].chars).toEqual([]);
+    expect(isQuotePrefix(emptyQuotes[1].prefix)).toBe(true);
+
+    expect(emptyQuotes[2].prefix).toBe('   >');
+    expect(emptyQuotes[2].chars).toEqual([]);
+    expect(isQuotePrefix(emptyQuotes[2].prefix)).toBe(true);
+
+    // CommonMark 5.1: 4+ leading spaces is indented code, not a blockquote
+    expect(emptyQuotes[3].prefix).toBe('');
+    expect(projectLines([emptyQuotes[3]])).toEqual(['    >']);
+    expect(isQuotePrefix(emptyQuotes[3].prefix)).toBe(false);
+
+    const multiLineQuote = [
+      '> **Cross-platform Markdown & Text Editor**',
+      '>',
+      '> A cross-platform desktop editor.',
+    ].join('\n');
+    const model = parseMarkdown(multiLineQuote);
+    expect(serializeMarkdown(model)).toBe(multiLineQuote);
+    expect(projectLines(model)).toEqual([
+      'Cross-platform Markdown & Text Editor',
+      '',
+      'A cross-platform desktop editor.',
+    ]);
+    expect(model.every((line) => isQuotePrefix(line.prefix))).toBe(true);
+
+    // Typing text onto an empty '>' line serializes cleanly as '> text'
+    const edited = applyProjected(model, [
+      'Cross-platform Markdown & Text Editor',
+      'middle text',
+      'A cross-platform desktop editor.',
+    ]);
+    expect(serializeMarkdown(edited)).toBe(
+      [
+        '> **Cross-platform Markdown & Text Editor**',
+        '> middle text',
+        '> A cross-platform desktop editor.',
+      ].join('\n')
+    );
+  });
+
+  it('keeps markdown syntax unparsed inside fenced code blocks and computes code block layout with raw language label', () => {
+    const src = [
+      '# Title',
+      '```bash',
+      '# Or use the helper script',
+      '- not a list **not bold**',
+      '---',
+      '> not a quote',
+      '| a | b |',
+      '| --- | --- |',
+      '| 1 | 2 |',
+      '```',
+      '~~~',
+      'plain',
+      '~~~',
+      '```rust',
+      'fn main() {}',
+    ].join('\n');
+
+    const model = parseMarkdown(src);
+    expect(serializeMarkdown(model)).toBe(src);
+    expect(projectLines(model)).toEqual([
+      'Title',
+      '```bash',
+      '# Or use the helper script',
+      '- not a list **not bold**',
+      '---',
+      '> not a quote',
+      '| a | b |',
+      '| --- | --- |',
+      '| 1 | 2 |',
+      '```',
+      '~~~',
+      'plain',
+      '~~~',
+      '```rust',
+      'fn main() {}',
+    ]);
+
+    // Inside code block, no markdown prefixes or inline bold styling
+    expect(model[2].prefix).toBe('');
+    expect(model[3].prefix).toBe('');
+    expect(model[3].chars.every((ch) => !ch.b && !ch.i && !ch.code)).toBe(true);
+    expect(model[4].prefix).toBe('');
+    expect(model[5].prefix).toBe('');
+
+    const codeLayout = computeCodeBlockLayout(model);
+    expect(codeLayout[0]).toBeNull();
+    expect(codeLayout[1]).toMatchObject({ role: 'fence-open', lang: 'bash', startRow: 1, endRow: 9 });
+    expect(codeLayout[2]).toMatchObject({ role: 'body', lang: 'bash', isFirstBody: true, isLastBody: false });
+    expect(codeLayout[8]).toMatchObject({ role: 'body', lang: 'bash', isFirstBody: false, isLastBody: true });
+    expect(codeLayout[9]).toMatchObject({ role: 'fence-close', lang: 'bash', startRow: 1, endRow: 9 });
+
+    // Tilde fence without language -> empty lang
+    expect(codeLayout[10]).toMatchObject({ role: 'fence-open', lang: '', startRow: 10, endRow: 12 });
+    expect(codeLayout[11]).toMatchObject({ role: 'body', lang: '', isFirstBody: true, isLastBody: true });
+    expect(codeLayout[12]).toMatchObject({ role: 'fence-close', lang: '', startRow: 10, endRow: 12 });
+
+    // Unclosed fence extends to EOF
+    expect(codeLayout[13]).toMatchObject({ role: 'fence-open', lang: 'rust', startRow: 13, endRow: 14 });
+    expect(codeLayout[14]).toMatchObject({ role: 'body', lang: 'rust', isFirstBody: true, isLastBody: true });
+
+    // Pipe table inside fenced code block is ignored by computeTableLayout
+    const tableLayout = computeTableLayout(model);
+    expect(tableLayout[6]).toBeNull();
+    expect(tableLayout[7]).toBeNull();
+    expect(tableLayout[8]).toBeNull();
+  });
+
+  it('keeps edited lines inside a fenced code block as plain text on reparseCompletedLines', () => {
+    const src = ['```bash', 'echo hi', '```'].join('\n');
+    const model = parseMarkdown(src);
+    const edited = applyProjected(model, ['```bash', '# comment **bold**', '```']);
+    const reparsed = reparseCompletedLines(edited, 1, 'i', 2, 0, 'n');
+    expect(reparsed.model[1].prefix).toBe('');
+    expect(projectLines(reparsed.model)[1]).toBe('# comment **bold**');
+    expect(reparsed.model[1].chars.every((ch) => !ch.b)).toBe(true);
+    expect(serializeMarkdown(reparsed.model)).toBe(['```bash', '# comment **bold**', '```'].join('\n'));
   });
 });
 

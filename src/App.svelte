@@ -29,11 +29,13 @@
     reparseCompletedLines,
     reparsePastedLines,
     isHorizontalRulePrefix,
+    isQuotePrefix,
     revealLine,
     renderedColToRawCol,
     rawColToRenderedCol,
     computeListLayout,
     computeTableLayout,
+    computeCodeBlockLayout,
     computeHtmlBlockLayout,
     findHtmlBlockRange,
     resolveHtmlSkipRow,
@@ -46,8 +48,10 @@
     type StyledChar,
     type LineListMeta,
     type LineTableMeta,
+    type LineCodeBlockMeta,
   } from './lib/projection';
   import { renderHtmlBlockWithCursor } from './lib/html/sanitize';
+  import { computeCodeHighlightMap } from './lib/highlight';
   import {
     isVisualMode,
     toVisualKind,
@@ -239,6 +243,14 @@
   let renderedTableLayout = $derived(
     activeTab.viewMode === 'rendered' ? computeTableLayout(activeTab.mdModel) : []
   );
+  let renderedCodeBlockLayout = $derived(
+    activeTab.viewMode === 'rendered' ? computeCodeBlockLayout(activeTab.mdModel) : []
+  );
+  let renderedCodeHighlightMap = $derived(
+    activeTab.viewMode === 'rendered'
+      ? computeCodeHighlightMap(activeTab.mdModel, renderedCodeBlockLayout)
+      : new Map<number, (string | undefined)[]>()
+  );
   let renderedHtmlBlockLayout = $derived(
     activeTab.viewMode === 'rendered' ? computeHtmlBlockLayout(activeTab.mdModel) : []
   );
@@ -381,6 +393,8 @@
     const visualSel = activeVisualSelection;
     const modelChars: StyledChar[] | undefined =
       activeTab.viewMode === 'rendered' ? activeTab.mdModel[rowIdx]?.chars : undefined;
+    const hlClasses =
+      activeTab.viewMode === 'rendered' ? renderedCodeHighlightMap.get(rowIdx) : undefined;
 
     const segments: RenderSegment[] = [];
 
@@ -432,6 +446,8 @@
         }
         if (mc?.href) classes.push('link-run');
         if (activeTab.mdModel[rowIdx]?.revealed) classes.push('raw-run');
+        const hlCls = hlClasses?.[colIdx];
+        if (hlCls) classes.push(hlCls);
         if (keymapSel?.is_select) {
           if (isKeymapCellSelected(keymapSel, rowIdx, colIdx, chars.length)) {
             classes.push('selection-select-run');
@@ -2856,10 +2872,17 @@
     cursorRow: number,
     listMeta?: LineListMeta | null,
     tableMeta?: LineTableMeta | null,
-    separatorCollapsed = false
+    separatorCollapsed = false,
+    codeBlockMeta?: LineCodeBlockMeta | null,
+    isFenceCollapsed = false
   ): string {
     let cls = 'line';
     if (rowIdx === cursorRow) cls += ' active-line';
+    if (viewMode === 'rendered' && codeBlockMeta) {
+      cls += ` code-block-line code-block-${codeBlockMeta.role}`;
+      if (isFenceCollapsed) cls += ' code-block-fence-collapsed';
+      return cls;
+    }
     if (viewMode === 'rendered' && tableMeta) {
       cls += ` table-row table-${tableMeta.role}`;
       if (tableMeta.isFirst) cls += ' table-first';
@@ -2883,7 +2906,7 @@
       else if (trimmed === '##') cls += ' h2';
       else if (trimmed === '###') cls += ' h3';
       else if (/^#{4,6}$/.test(trimmed)) cls += ' h4';
-      else if (/^\s*>+ $/.test(prefix)) cls += ' quote';
+      else if (isQuotePrefix(prefix)) cls += ' quote';
     }
     return cls;
   }
@@ -3353,16 +3376,19 @@
               {/if}
             </div>
           {:else}
+          {@const codeBlockMeta = renderedCodeBlockLayout[rowIdx] ?? null}
+          {@const isFenceActive = Boolean(codeBlockMeta && codeBlockMeta.role !== 'body' && rowIdx === nvimState.cursor_row)}
+          {@const isFenceCollapsed = Boolean(codeBlockMeta && codeBlockMeta.role !== 'body' && !isFenceActive)}
           {@const listMeta = renderedListLayout[rowIdx] ?? null}
           {@const tableMeta = renderedTableLayout[rowIdx] ?? null}
           {@const separatorCollapsed = Boolean(tableMeta && tableMeta.role === 'separator' && !(rowIdx === nvimState.cursor_row && isInsertMode(nvimState.mode)))}
-          {@const isHr = activeTab.viewMode === 'rendered' && modelLine && isHorizontalRulePrefix(modelLine.prefix) && lineText.length === 0}
+          {@const isHr = activeTab.viewMode === 'rendered' && !codeBlockMeta && modelLine && isHorizontalRulePrefix(modelLine.prefix) && lineText.length === 0}
           {@const segments = buildLineSegments(lineText, rowIdx)}
           <div
-            class={computeLineClass(rowIdx, modelLine?.prefix, activeTab.viewMode, nvimState.cursor_row, listMeta, tableMeta, separatorCollapsed)}
+            class={computeLineClass(rowIdx, modelLine?.prefix, activeTab.viewMode, nvimState.cursor_row, listMeta, tableMeta, separatorCollapsed, codeBlockMeta, isFenceCollapsed)}
             data-row={rowIdx}
             style={listMeta ? `--list-depth: ${listMeta.depth};` : tableMeta && tableMeta.role !== 'separator' ? `--table-cols: ${tableMeta.colCount}; --table-template: ${tableMeta.colWeights.map((w) => `minmax(64px, ${w}fr)`).join(' ')};` : undefined}
-          >{#if isHr}<span class="hr-bar {rowIdx === nvimState.cursor_row ? 'hr-active' : ''}"></span>{:else if tableMeta && tableMeta.role !== 'separator'}{@const cellSegmentsList = buildTableCellSegments(segments, tableMeta, rowIdx)}{#each cellSegmentsList as cellSegs, cellIdx}<span class="table-cell align-{tableMeta.alignments[cellIdx] ?? 'left'}" data-cell-idx={cellIdx}>{#if cellSegs.length === 0}<span class="table-cell-empty" data-placeholder="1">{'\u00A0'}</span>{:else}{#each cellSegs as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}{/if}</span>{/each}{:else if tableMeta && tableMeta.role === 'separator'}<span class="table-separator-inner">{#each segments as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}</span>{:else if listMeta}{#each range(listMeta.depth) as guideIdx}<span class="indent-guide" style="--guide-level: {guideIdx};" aria-hidden="true"></span>{/each}{#if listMeta.kind === 'task'}<span class="list-marker task-marker"><input type="checkbox" class="task-checkbox" tabindex="-1" checked={Boolean(listMeta.checked)} onchange={() => toggleCheckboxOnLine(rowIdx)} /></span>{:else if listMeta.kind === 'ol'}<span class="list-marker ol-marker" aria-hidden="true">{listMeta.marker}</span>{:else}<span class="list-marker ul-marker" aria-hidden="true">•</span>{/if}<span class="line-content">{#each segments as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}</span>{:else}{#each segments as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}{/if}</div>
+          >{#if codeBlockMeta && codeBlockMeta.role === 'fence-open' && isFenceCollapsed}{#if codeBlockMeta.lang}<span class="code-block-lang">{codeBlockMeta.lang}</span>{/if}{:else if codeBlockMeta && codeBlockMeta.role === 'fence-close' && isFenceCollapsed}{:else if isHr}<span class="hr-bar {rowIdx === nvimState.cursor_row ? 'hr-active' : ''}"></span>{:else if tableMeta && tableMeta.role !== 'separator'}{@const cellSegmentsList = buildTableCellSegments(segments, tableMeta, rowIdx)}{#each cellSegmentsList as cellSegs, cellIdx}<span class="table-cell align-{tableMeta.alignments[cellIdx] ?? 'left'}" data-cell-idx={cellIdx}>{#if cellSegs.length === 0}<span class="table-cell-empty" data-placeholder="1">{'\u00A0'}</span>{:else}{#each cellSegs as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}{/if}</span>{/each}{:else if tableMeta && tableMeta.role === 'separator'}<span class="table-separator-inner">{#each segments as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}</span>{:else if listMeta}{#each range(listMeta.depth) as guideIdx}<span class="indent-guide" style="--guide-level: {guideIdx};" aria-hidden="true"></span>{/each}{#if listMeta.kind === 'task'}<span class="list-marker task-marker"><input type="checkbox" class="task-checkbox" tabindex="-1" checked={Boolean(listMeta.checked)} onchange={() => toggleCheckboxOnLine(rowIdx)} /></span>{:else if listMeta.kind === 'ol'}<span class="list-marker ol-marker" aria-hidden="true">{listMeta.marker}</span>{:else}<span class="list-marker ul-marker" aria-hidden="true">•</span>{/if}<span class="line-content">{#each segments as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}</span>{:else}{#each segments as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}{/if}</div>
           {/if}
         {/each}
       </div>
@@ -3702,7 +3728,87 @@
   .rendered .line.quote {
     border-left: 3px solid #93c5fd;
     padding-left: 12px;
+    border-radius: 0;
     color: #475569;
+  }
+  .rendered .line.code-block-line {
+    background: #f6f6f4;
+    border-left: 1px solid #e5e5e0;
+    border-right: 1px solid #e5e5e0;
+    border-radius: 0;
+    padding: 0 14px;
+  }
+  .rendered .line.code-block-line.active-line {
+    background: #ecece8;
+  }
+  .rendered .line.code-block-fence-open {
+    margin-top: 0.5em;
+    border-top: 1px solid #e5e5e0;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    color: #64748b;
+  }
+  .rendered .line.code-block-fence-open.code-block-fence-collapsed {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    min-height: 10px;
+    padding: 4px 12px 2px 14px;
+  }
+  .code-block-lang {
+    font-size: 0.85em;
+    color: #64748b;
+    user-select: none;
+  }
+  .rendered .line.code-block-fence-close {
+    margin-bottom: 0.5em;
+    border-bottom: 1px solid #e5e5e0;
+    border-bottom-left-radius: 6px;
+    border-bottom-right-radius: 6px;
+    color: #64748b;
+  }
+  .rendered .line.code-block-fence-close.code-block-fence-collapsed {
+    min-height: 10px;
+    height: 10px;
+    padding: 0;
+    overflow: hidden;
+  }
+  .rendered .line.code-block-line :global(.hljs-comment),
+  .rendered .line.code-block-line :global(.hljs-quote) {
+    color: #8b949e;
+    font-style: italic;
+  }
+  .rendered .line.code-block-line :global(.hljs-keyword),
+  .rendered .line.code-block-line :global(.hljs-selector-tag),
+  .rendered .line.code-block-line :global(.hljs-type) {
+    color: #cf222e;
+  }
+  .rendered .line.code-block-line :global(.hljs-built_in),
+  .rendered .line.code-block-line :global(.hljs-title),
+  .rendered .line.code-block-line :global(.hljs-section) {
+    color: #b45309;
+  }
+  .rendered .line.code-block-line :global(.hljs-string),
+  .rendered .line.code-block-line :global(.hljs-regexp),
+  .rendered .line.code-block-line :global(.hljs-addition) {
+    color: #0a3069;
+  }
+  .rendered .line.code-block-line :global(.hljs-number),
+  .rendered .line.code-block-line :global(.hljs-literal),
+  .rendered .line.code-block-line :global(.hljs-variable),
+  .rendered .line.code-block-line :global(.hljs-template-variable),
+  .rendered .line.code-block-line :global(.hljs-attr),
+  .rendered .line.code-block-line :global(.hljs-attribute) {
+    color: #0550ae;
+  }
+  .rendered .line.code-block-line :global(.hljs-symbol),
+  .rendered .line.code-block-line :global(.hljs-bullet),
+  .rendered .line.code-block-line :global(.hljs-link),
+  .rendered .line.code-block-line :global(.hljs-meta) {
+    color: #6639ba;
+  }
+  .rendered .line.code-block-line :global(.hljs-deletion) {
+    color: #82071e;
   }
   .rendered .line.hr-line {
     display: flex;
