@@ -1793,6 +1793,8 @@ async fn app_install_cli_path() -> Result<String, String> {
     install_cli_symlink()
 }
 
+const DEFAULT_CONFIG_TEMPLATE: &str = include_str!("../../config.example.toml");
+
 fn get_config_path() -> std::path::PathBuf {
     let config_dir = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
@@ -1803,9 +1805,26 @@ fn get_config_path() -> std::path::PathBuf {
     config_dir.join("mdvim").join("config.toml")
 }
 
+fn ensure_default_config_file(force: bool) -> Result<(std::path::PathBuf, bool), String> {
+    let path = get_config_path();
+    if path.exists() && !force {
+        return Ok((path, false));
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create config dir {:?}: {e}", parent))?;
+    }
+    std::fs::write(&path, DEFAULT_CONFIG_TEMPLATE)
+        .map_err(|e| format!("Failed to write config file {:?}: {e}", path))?;
+    Ok((path, true))
+}
+
 #[tauri::command]
 async fn app_load_config() -> Result<Option<String>, String> {
     let path = get_config_path();
+    if !path.exists() {
+        let _ = ensure_default_config_file(false);
+    }
     if path.exists() {
         std::fs::read_to_string(&path)
             .map(Some)
@@ -1813,6 +1832,12 @@ async fn app_load_config() -> Result<Option<String>, String> {
     } else {
         Ok(None)
     }
+}
+
+#[tauri::command]
+async fn app_ensure_config_path() -> Result<String, String> {
+    let (path, _) = ensure_default_config_file(false)?;
+    Ok(path.to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -2975,6 +3000,35 @@ fn main() {
         }
     }
 
+    if parsed.print_default_config {
+        print!("{DEFAULT_CONFIG_TEMPLATE}");
+        std::process::exit(0);
+    }
+
+    if let Some(force) = parsed.config_init {
+        match ensure_default_config_file(force) {
+            Ok((path, true)) => {
+                if force {
+                    println!("Overwrote config file with default template: {}", path.display());
+                } else {
+                    println!("Created default config file: {}", path.display());
+                }
+                std::process::exit(0);
+            }
+            Ok((path, false)) => {
+                println!(
+                    "Config file already exists: {} (use `mdvim config init --force` to overwrite)",
+                    path.display()
+                );
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("Error: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     if let Some(ref ctl_args) = parsed.ctl_args {
         let code = run_ctl_cli(ctl_args, &caller_cwd);
         std::process::exit(code);
@@ -3263,6 +3317,7 @@ fn main() {
             app_exit,
             app_install_cli_path,
             app_load_config,
+            app_ensure_config_path,
             app_save_config,
             app_read_file,
             app_write_file,

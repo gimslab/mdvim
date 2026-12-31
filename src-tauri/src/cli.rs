@@ -20,6 +20,8 @@ pub struct ParsedCliArgs {
     pub help: bool,
     pub version: bool,
     pub install_path: bool,
+    pub print_default_config: bool,
+    pub config_init: Option<bool>,
     pub ctl_args: Option<Vec<String>>,
     pub gui_launch_spec: Option<PathBuf>,
     pub readonly: bool,
@@ -182,6 +184,12 @@ pub fn parse_cli_args(args: &[String], base_cwd: &Path) -> ParsedCliArgs {
         return out;
     }
 
+    if args[0] == "config" && args.get(1).map(|s| s.as_str()) == Some("init") {
+        let force = args[2..].iter().any(|a| a == "--force" || a == "-f");
+        out.config_init = Some(force);
+        return out;
+    }
+
     let mut i = 0;
     let mut positional_only = false;
 
@@ -217,6 +225,10 @@ pub fn parse_cli_args(args: &[String], base_cwd: &Path) -> ParsedCliArgs {
             }
             "--install-path" => {
                 out.install_path = true;
+                i += 1;
+            }
+            "--print-default-config" => {
+                out.print_default_config = true;
                 i += 1;
             }
             "--_gui-launch" => {
@@ -348,8 +360,12 @@ VIEW & PROCESS OPTIONS:
                          (Also enabled automatically when `-` stdin is piped to non-TTY stdout)
   --new-window           Open in a separate new window instead of reusing an existing window
   --install-path         Install `mdvim` symlink into user PATH (/usr/local/bin or ~/.local/bin)
+  --print-default-config Print the commented default config.toml template to stdout and exit
   -h, --help             Print this help message and exit
   -v, --version          Print version information and exit
+
+CONFIGURATION SUBCOMMANDS (`mdvim config`):
+  mdvim config init [--force]        Create default ~/.config/mdvim/config.toml template
 
 AUTOMATION & AI CONTROL SUBCOMMANDS (`mdvim ctl`):
   mdvim ctl ping                     Check if a running mdvim instance is reachable
@@ -461,5 +477,27 @@ mod tests {
             parsed.ctl_args,
             Some(vec!["exec".to_string(), "view.toggleMode".to_string()])
         );
+    }
+
+    #[test]
+    fn test_parse_config_cli_options() {
+        let cwd = PathBuf::from("/workspace");
+
+        let parsed_print = parse_cli_args(&["--print-default-config".to_string()], &cwd);
+        assert!(parsed_print.print_default_config);
+        assert_eq!(parsed_print.config_init, None);
+
+        let parsed_init = parse_cli_args(&["config".to_string(), "init".to_string()], &cwd);
+        assert_eq!(parsed_init.config_init, Some(false));
+
+        let parsed_init_force = parse_cli_args(
+            &[
+                "config".to_string(),
+                "init".to_string(),
+                "--force".to_string(),
+            ],
+            &cwd,
+        );
+        assert_eq!(parsed_init_force.config_init, Some(true));
     }
 }

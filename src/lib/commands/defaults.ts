@@ -23,6 +23,7 @@ export function createDefaultRegistry(actions: {
   openFile?: () => void | Promise<void>;
   saveFile?: () => void | Promise<void>;
   saveFileAs?: () => void | Promise<void>;
+  openConfig?: () => void | Promise<void>;
   installCliPath?: () => void | Promise<void>;
   quitApp?: () => void | Promise<void>;
   copySelection?: () => void | Promise<void>;
@@ -265,6 +266,16 @@ export function createDefaultRegistry(actions: {
       category: 'Editor',
       defaultShortcut: 'Ctrl+Shift+S',
       action: () => actions.saveFileAs!(),
+    });
+  }
+
+  if (actions.openConfig) {
+    commands.push({
+      id: 'config.open',
+      titleKo: '설정: 설정 파일 열기 (config.toml)',
+      titleEn: 'Config: Open Configuration File (config.toml)',
+      category: 'Editor',
+      action: () => actions.openConfig!(),
     });
   }
 

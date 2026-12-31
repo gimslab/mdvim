@@ -1,0 +1,102 @@
+# ==============================================================================
+# mdvim 사용자 설정 파일 (User Configuration)
+# ==============================================================================
+# 경로:
+#   - Linux / macOS : ~/.config/mdvim/config.toml
+#   - Windows       : %APPDATA%\mdvim\config.toml
+#
+# 사용법:
+#   - 아래 항목들은 모두 기본값으로 주석(`#`) 처리되어 있습니다.
+#   - 변경하고 싶은 섹션 헤더(`[general]`, `[shortcuts.*]`)와 해당 옵션의
+#     앞 `# `만 제거하고 값을 수정하면 됩니다.
+# ==============================================================================
+
+# [general]
+# UI 언어: "ko" (한국어) | "en" (영어)
+# locale = "ko"
+
+# 테마: "light" | "dark" (다크 테마는 추후 확장 예정)
+# theme = "light"
+
+# 에디터 기본 폰트 크기 (px, 허용 범위: 8 ~ 36)
+# 세션 중 Ctrl/Cmd + =, -, 0 또는 Ctrl/Cmd + 마우스 휠로 임시 조절 가능
+# fontSize = 13
+
+# 주기적 자동 저장 간격 (밀리초, 기본 30000ms = 30초)
+# autoSaveIntervalMs = 30000
+
+# 타이핑 멈춤 후 자동 저장 디바운스 지연 (밀리초, 기본 1500ms = 1.5초)
+# autoSaveDebounceMs = 1500
+
+# 창 포커스 이탈(blur) 시 자동 저장 여부: true | false
+# autoSaveOnBlur = true
+
+# 렌더링 뷰 상단에 파일명 기반 인라인 문서 제목 표시 여부: true | false
+# showInlineTitle = true
+
+# 상단 우측 툴바 버튼 영역 표시 여부: true | false
+# (커맨드 팔레트 `view.toggleToolbar`로도 토글 가능)
+# showToolbar = false
+
+
+# ==============================================================================
+# 단축키 커스터마이징 (Shortcuts)
+# ==============================================================================
+# 섹션별 활성 모드:
+#   - [shortcuts.always] : 모든 모드에서 항상 동작
+#   - [shortcuts.normal] : Normal 모드에서만 동작
+#   - [shortcuts.insert] : Insert 모드에서만 동작
+#   - [shortcuts.visual] : Visual 모드에서만 동작
+#
+# 형식: "키조합" = "커맨드ID" (또는 "nvim" 지정 시 Neovim 기본 키로 그대로 전달)
+# 지원 키 토큰 예: Ctrl, Cmd, Alt, Shift, F1~F12, Tab, PageUp, PageDown,
+#                 Home, End, Left, Right, Up, Down, Backspace, Delete, =, +, -, 0
+# ==============================================================================
+
+# [shortcuts.always]
+# "Ctrl+Shift+P" = "palette.open"          # 커맨드 팔레트 열기
+# "F1" = "palette.open"                    # 커맨드 팔레트 열기
+# "Ctrl+E" = "view.toggleMode"             # 렌더링 뷰 <-> 코드 뷰 전환
+# "Ctrl+=" = "view.fontSizeIncrease"       # 폰트 크기 확대 (+1px)
+# "Ctrl++" = "view.fontSizeIncrease"       # 폰트 크기 확대 (+1px)
+# "Ctrl+-" = "view.fontSizeDecrease"       # 폰트 크기 축소 (-1px)
+# "Ctrl+0" = "view.fontSizeReset"          # 폰트 크기 초기화
+# "Ctrl+L" = "format.toggleCheckbox"       # 체크박스 토글
+# "Ctrl+M" = "edit.revealLine"             # 현재 줄 마크다운 원본 보기 토글
+# "Ctrl+T" = "tab.new"                     # 새 탭
+# "Ctrl+W" = "tab.close"                   # 현재 탭 닫기
+# "Ctrl+Tab" = "tab.next"                  # 다음 탭
+# "Ctrl+Shift+Tab" = "tab.prev"            # 이전 탭
+# "Ctrl+PageDown" = "tab.next"             # 다음 탭
+# "Ctrl+PageUp" = "tab.prev"               # 이전 탭
+# "Ctrl+O" = "file.open"                   # 파일 열기
+# "Ctrl+S" = "file.save"                   # 파일 저장
+# "Ctrl+Shift+S" = "file.saveAs"           # 다른 이름으로 저장
+# "Ctrl+Q" = "app.quit"                    # 앱 종료
+# "Alt+F4" = "app.quit"                    # 앱 종료
+#
+# 클립보드 (Linux / Windows 기본값, macOS는 Cmd+C/X/V/A 자동 지원):
+# "Ctrl+Shift+C" = "edit.copy"             # 복사
+# "Ctrl+Shift+X" = "edit.cut"              # 잘라내기
+# "Ctrl+Shift+V" = "edit.paste"            # 붙여넣기
+#
+# 기본 단축키가 없는 추가 커맨드 예시:
+# "Ctrl+Alt+L" = "format.editLink"         # 링크 편집 팝업
+# "Ctrl+Alt+T" = "view.toggleToolbar"      # 상단 툴바 토글
+# "Ctrl+Alt+I" = "view.toggleInlineTitle"  # 인라인 문서 제목 토글
+
+# [shortcuts.insert]
+# "Ctrl+B" = "format.toggleBold"           # 굵게 (**text**) 토글
+# "Ctrl+I" = "format.toggleItalic"         # 기울임 (*text*) 토글
+# "Ctrl+D" = "format.toggleStrikethrough"  # 취소선 (~~text~~) 토글
+# "Ctrl+V" = "edit.paste"                  # 붙여넣기 (Linux / Windows)
+
+# [shortcuts.visual]
+# "Ctrl+C" = "edit.copy"                   # 복사 (Linux / Windows)
+# "Ctrl+X" = "edit.cut"                    # 잘라내기 (Linux / Windows)
+# "Ctrl+V" = "edit.paste"                  # 붙여넣기 (Linux / Windows)
+
+# [shortcuts.normal]
+# Normal 모드에서는 Ctrl+B/F/R/V 등 표준 Vim 키가 Neovim으로 우선 전달됩니다.
+# 특정 전역 단축키를 Normal 모드에서 Neovim에 양보하려면 "nvim"으로 지정할 수 있습니다.
+# "Ctrl+E" = "nvim"

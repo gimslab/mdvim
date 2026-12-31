@@ -235,8 +235,10 @@ Vim 표준 모션(`hjkl`, `0`, `^`, `$`, `gg`, `G`, `Ctrl+F/B/D/U` 등)과 별�
 - **커맨드 팔레트**:
   - 기본 단축키 `Ctrl+Shift+P`(macOS `Cmd+Shift+P`) 또는 Vim Normal 모드 단축키 / `:Commands`로 호출합니다.
   - 한국어/영어 제목 및 커맨드 ID에 대한 실시간 검색(Fuzzy/Substring)을 지원하며, 각 커맨드에 설정된 현재 단축키 배지를 함께 표시합니다.
-- **자유로운 사용자 단축키 설정 (`config.toml`)**:
+- **자유로운 사용자 단축키 및 설정 관리 (`config.toml`)**:
   - 사용자는 모든 등록된 커맨드에 대해 원하는 키 조합과 활성 모드 조건(`when = "normal" | "insert" | "visual" | "always"`)을 자유롭게 지정할 수 있습니다.
+  - 최초 실행 시 `~/.config/mdvim/config.toml`이 없으면 모든 설정 항목이 주석 처리된 기본 템플릿(`config.example.toml` 기반)을 자동 생성하며, 커맨드 팔레트 `config.open`(설정 파일 열기)으로 열어 저장하면 앱 재시작 없이 즉시 반영(핫 리로드)됩니다.
+  - CLI에서 `mdvim --print-default-config`(주석 기본 템플릿 출력) 및 `mdvim config init [--force]`(기본 설정 파일 생성/초기화)를 지원합니다.
 
 ### 7.3 외부 AI 개발 툴 제어 인터페이스 (CLI + Local IPC) 및 `SKILL.md`
 1. **Local IPC 서버 + CLI 브리지 (`mdvim ctl`)**:

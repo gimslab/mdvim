@@ -159,6 +159,7 @@
   }
 
   let config = $state({ ...defaultConfig });
+  let configFilePath = $state<string | null>(null);
   let msg = $derived(t(config.locale));
   let showInspector = $state(false);
   let showCommandPalette = $state(false);
@@ -1703,6 +1704,14 @@
       tab.diskContent = markdown;
       tab.conflictContent = null;
       tab.dirty = false;
+      if (configFilePath && resolvedPath === configFilePath) {
+        applyTomlConfigText(markdown);
+        showNotice(
+          config.locale === 'ko'
+            ? '설정 파일이 적용되었습니다 (config.toml)'
+            : 'Configuration reloaded (config.toml)'
+        );
+      }
       await refreshRecentFileCommands();
       return true;
     } catch (err) {
@@ -1737,13 +1746,14 @@
     }
     try {
       const markdown = serializeMarkdown(tab.mdModel);
+      let savedPath = tab.path;
       if (tab.path) {
-        await invoke<string>('app_write_file', {
+        savedPath = await invoke<string>('app_write_file', {
           path: tab.path,
           content: markdown,
         });
       } else {
-        const savedPath = await invoke<string>('app_save_draft', {
+        savedPath = await invoke<string>('app_save_draft', {
           name: tab.title || 'untitled.md',
           content: markdown,
         });
@@ -1752,6 +1762,9 @@
       }
       tab.diskContent = markdown;
       tab.dirty = false;
+      if (configFilePath && savedPath === configFilePath) {
+        applyTomlConfigText(markdown);
+      }
       await refreshRecentFileCommands();
       return true;
     } catch (err) {
@@ -1802,6 +1815,14 @@
       tab.diskContent = markdown;
       tab.conflictContent = null;
       tab.dirty = false;
+      if (configFilePath && resolvedPath === configFilePath) {
+        applyTomlConfigText(markdown);
+        showNotice(
+          config.locale === 'ko'
+            ? '설정 파일이 적용되었습니다 (config.toml)'
+            : 'Configuration reloaded (config.toml)'
+        );
+      }
       await refreshRecentFileCommands();
       return true;
     } catch (err) {
@@ -1907,6 +1928,7 @@
     openFile: () => openFile(),
     saveFile: () => saveFile(),
     saveFileAs: () => saveFileAs(),
+    openConfig: () => openConfigFile(),
     installCliPath: () => installCliToPath(),
     quitApp: () => quitAllTabs(false, true, false),
     copySelection: () => copySelection(),
@@ -2786,6 +2808,33 @@
     return cls;
   }
 
+  function applyTomlConfigText(tomlContent: string) {
+    const parsed = parseTomlConfig(tomlContent);
+    const mergedConfig: MdvimConfig = {
+      ...defaultConfig,
+      ...parsed,
+      shortcuts: mergeShortcutRules(defaultConfig.shortcuts, parsed.shortcuts),
+    };
+    mergedConfig.fontSize = normalizeFontSize(mergedConfig.fontSize, defaultConfig.fontSize);
+    config = mergedConfig;
+    currentFontSize = mergedConfig.fontSize;
+  }
+
+  async function openConfigFile() {
+    try {
+      const path = configFilePath || (await invoke<string>('app_ensure_config_path'));
+      configFilePath = path;
+      await openFile(path);
+    } catch (err) {
+      console.error('Failed to open config.toml:', err);
+      showNotice(
+        config.locale === 'ko'
+          ? '설정 파일(config.toml)을 열지 못했습니다.'
+          : 'Failed to open config.toml.'
+      );
+    }
+  }
+
   onMount(async () => {
     try {
       const plat = await invoke<string>('app_get_platform');
@@ -2799,18 +2848,16 @@
       else currentPlatform = 'linux';
     }
 
-    // Try to load user configuration from ~/.config/mdvim/config.toml
+    // Ensure & load user configuration from ~/.config/mdvim/config.toml
+    try {
+      configFilePath = await invoke<string>('app_ensure_config_path');
+    } catch (err) {
+      console.warn('Failed to ensure config.toml path:', err);
+    }
     try {
       const tomlContent = await invoke<string | null>('app_load_config');
       if (tomlContent) {
-        const parsed = parseTomlConfig(tomlContent);
-        const mergedConfig: MdvimConfig = {
-          ...defaultConfig,
-          ...parsed,
-          shortcuts: mergeShortcutRules(defaultConfig.shortcuts, parsed.shortcuts),
-        };
-        mergedConfig.fontSize = normalizeFontSize(mergedConfig.fontSize, defaultConfig.fontSize);
-        config = mergedConfig;
+        applyTomlConfigText(tomlContent);
       }
     } catch (err) {
       console.warn('Failed to load user config.toml, using defaults:', err);

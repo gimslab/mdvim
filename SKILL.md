@@ -191,6 +191,7 @@ node bin/mdvim-ctl.js insert-text "안녕하세요, AI가 작성한 마크다운
 | `file.open`       | `Editor` | Open Markdown / Text file via native dialog | `Ctrl+O` |
 | `file.save`       | `Editor` | Save active file | `Ctrl+S` |
 | `file.saveAs`     | `Editor` | Save active file as new file | `Ctrl+Shift+S` |
+| `config.open` | `Editor` | Open `~/.config/mdvim/config.toml` in a tab (auto-creates commented default template if missing; saving hot-reloads settings) | - |
 | `cli.installPath` | `Editor` | Install `mdvim` CLI symlink in user PATH | - |
 | `recent.open.<N>` | `Editor` | Reopen N-th recently opened/saved file | - |
 
