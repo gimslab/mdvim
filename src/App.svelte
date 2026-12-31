@@ -33,10 +33,14 @@
     renderedColToRawCol,
     rawColToRenderedCol,
     computeListLayout,
+    computeTableLayout,
+    resolveTableSeparatorSkipRow,
+    snapTableNormalCursorCol,
     formatInlineTitle,
     type ProjectedLine,
     type StyledChar,
     type LineListMeta,
+    type LineTableMeta,
   } from './lib/projection';
   import {
     isVisualMode,
@@ -224,6 +228,9 @@
   let rawMarkdownPreview = $derived(serializeMarkdown(activeTab.mdModel));
   let renderedListLayout = $derived(
     activeTab.viewMode === 'rendered' ? computeListLayout(activeTab.mdModel) : []
+  );
+  let renderedTableLayout = $derived(
+    activeTab.viewMode === 'rendered' ? computeTableLayout(activeTab.mdModel) : []
   );
   let inlineTitle = $derived(
     activeTab.viewMode === 'rendered' && config.showInlineTitle
@@ -459,6 +466,129 @@
     return segments;
   }
 
+  function buildTableCellSegments(
+    segments: RenderSegment[],
+    tableMeta: LineTableMeta,
+    rowIdx: number
+  ): RenderSegment[][] {
+    const cellCount = tableMeta.cells.length;
+    const perCell: RenderSegment[][] = Array.from({ length: cellCount }, () => []);
+    let cursorPlaced = false;
+
+    for (let c = 0; c < cellCount; c++) {
+      const cell = tableMeta.cells[c];
+      const out = perCell[c];
+      for (const seg of segments) {
+        if (seg.colLen === 0) {
+          if (seg.colStart >= cell.startCol && seg.colStart <= cell.endCol) {
+            // Avoid placing the same zero-length cursor/preedit segment into two adjacent empty cells
+            if (cell.startCol === cell.endCol && cursorPlaced) continue;
+            out.push(seg);
+            if (seg.cls.includes('cursor-block') || seg.cls.includes('cursor-bar')) {
+              cursorPlaced = true;
+            }
+          }
+          continue;
+        }
+
+        const segEnd = seg.colStart + seg.colLen;
+        const ovStart = Math.max(seg.colStart, cell.startCol);
+        const ovEnd = Math.min(segEnd, cell.endCol);
+        if (ovStart < ovEnd) {
+          const text =
+            ovStart === seg.colStart && ovEnd === segEnd
+              ? seg.text
+              : Array.from(seg.text)
+                  .slice(ovStart - seg.colStart, ovEnd - seg.colStart)
+                  .join('');
+          out.push({
+            ...seg,
+            text,
+            colStart: ovStart,
+            colLen: ovEnd - ovStart,
+          });
+          if (seg.cls.includes('cursor-block') || seg.cls.includes('cursor-bar')) {
+            cursorPlaced = true;
+          }
+        }
+      }
+    }
+
+    // Ensure cursor/preedit remains visible without ever exposing raw `|` pipe characters
+    if (rowIdx === nvimState.cursor_row && !cursorPlaced && cellCount > 0) {
+      const cursorCol = nvimState.cursor_col_char;
+      const cursorSegs = segments.filter(
+        (s) => s.isPreedit || s.cls.includes('cursor-block') || s.cls.includes('cursor-bar')
+      );
+      if (cursorSegs.length > 0) {
+        let targetCell = cellCount - 1;
+        let prepend = false;
+        const firstCell = tableMeta.cells[0];
+        const lastCell = tableMeta.cells[cellCount - 1];
+
+        if (cursorCol < firstCell.rawStart) {
+          targetCell = 0;
+          prepend = true;
+        } else if (cursorCol >= lastCell.rawEnd) {
+          targetCell = cellCount - 1;
+          prepend = false;
+        } else {
+          let matched = false;
+          for (let c = 0; c < cellCount; c++) {
+            const cell = tableMeta.cells[c];
+            if (cursorCol >= cell.rawStart && cursorCol <= cell.rawEnd) {
+              targetCell = c;
+              prepend = cursorCol < cell.startCol;
+              matched = true;
+              break;
+            }
+            if (cursorCol < cell.rawStart) {
+              targetCell = Math.max(0, c - 1);
+              prepend = false;
+              matched = true;
+              break;
+            }
+          }
+          if (!matched) {
+            targetCell = cellCount - 1;
+            prepend = false;
+          }
+        }
+
+        const targetCellSpan = tableMeta.cells[targetCell];
+        const isEmptyPaddedCell =
+          targetCellSpan.startCol === targetCellSpan.endCol &&
+          cursorCol >= targetCellSpan.rawStart &&
+          cursorCol < targetCellSpan.rawEnd;
+
+        const decorated = cursorSegs.map((s) => {
+          if (s.isPreedit) return s;
+          if (isEmptyPaddedCell) {
+            return {
+              ...s,
+              text: '\u00A0',
+              isPlaceholder: true,
+            };
+          }
+          return {
+            ...s,
+            text: '\u200B',
+            cls: `${s.cls.replace(/\bcursor-block\b/, 'cursor-bar')} table-boundary-cursor`.trim(),
+            isPlaceholder: true,
+          };
+        });
+
+        if (prepend) {
+          perCell[targetCell].unshift(...decorated);
+        } else {
+          perCell[targetCell].push(...decorated);
+        }
+      }
+    }
+
+    return perCell;
+  }
+
   async function loadTabIntoNvim(
     tab: TabDoc,
     row = 0,
@@ -517,8 +647,12 @@
     options?: { joinUndoOnReparse?: boolean; preserveOffsetInPane?: number | null }
   ) {
     const prevRow = nvimState.cursor_row;
+    const prevCol = nvimState.cursor_col_char;
     const prevMode = nvimState.mode;
     const tab = tabs[activeTabIndex];
+    const bufferChangedInStep = state.lines.join('\n') !== nvimState.lines.join('\n');
+    const pendingLastYank = state.last_yank;
+    const pendingExCommand = state.ex_command;
 
     if (tab.viewMode === 'rendered') {
       let updatedModel = applyProjected(tab.mdModel, state.lines);
@@ -539,6 +673,55 @@
             cursorColChar: outcome.newCursorCol,
             ...(options?.joinUndoOnReparse ? { joinUndo: true } : {}),
           });
+          if (pendingLastYank && !state.last_yank) state.last_yank = pendingLastYank;
+          if (pendingExCommand && !state.ex_command) state.ex_command = pendingExCommand;
+        }
+
+        // Skip collapsed separator rows and pipe delimiters seamlessly while navigating tables
+        if (!updatedModel[state.cursor_row]?.revealed) {
+          const tableLayout = computeTableLayout(updatedModel);
+          let targetRow = state.cursor_row;
+          let targetCol = state.cursor_col_char;
+
+          if (tableLayout[targetRow]?.role === 'separator') {
+            if (
+              state.mode === 'n' ||
+              (state.mode.startsWith('i') && !bufferChangedInStep && prevRow !== targetRow)
+            ) {
+              targetRow = resolveTableSeparatorSkipRow(
+                tableLayout,
+                prevRow,
+                targetRow,
+                state.lines.length
+              );
+            }
+          }
+
+          const targetMeta = tableLayout[targetRow];
+          if (
+            state.mode === 'n' &&
+            targetMeta &&
+            targetMeta.role !== 'separator' &&
+            !updatedModel[targetRow]?.revealed
+          ) {
+            targetCol = snapTableNormalCursorCol(
+              targetMeta.cells,
+              prevRow,
+              prevCol,
+              targetRow,
+              targetCol
+            );
+          }
+
+          if (targetRow !== state.cursor_row || targetCol !== state.cursor_col_char) {
+            state = await invoke<NvimState>('nvim_set_cursor', {
+              row: targetRow,
+              colChar: targetCol,
+              exitVisual: false,
+            });
+            if (pendingLastYank && !state.last_yank) state.last_yank = pendingLastYank;
+            if (pendingExCommand && !state.ex_command) state.ex_command = pendingExCommand;
+          }
         }
       }
       tab.mdModel = updatedModel;
@@ -2564,10 +2747,21 @@
     prefix: string | undefined,
     viewMode: string,
     cursorRow: number,
-    listMeta?: LineListMeta | null
+    listMeta?: LineListMeta | null,
+    tableMeta?: LineTableMeta | null,
+    separatorCollapsed = false
   ): string {
     let cls = 'line';
     if (rowIdx === cursorRow) cls += ' active-line';
+    if (viewMode === 'rendered' && tableMeta) {
+      cls += ` table-row table-${tableMeta.role}`;
+      if (tableMeta.isFirst) cls += ' table-first';
+      if (tableMeta.isLast) cls += ' table-last';
+      if (tableMeta.role === 'separator' && separatorCollapsed) {
+        cls += ' table-separator-collapsed';
+      }
+      return cls;
+    }
     if (viewMode === 'rendered' && prefix) {
       if (isHorizontalRulePrefix(prefix)) {
         cls += ' hr-line';
@@ -3004,13 +3198,15 @@
         {#each nvimState.lines as lineText, rowIdx}
           {@const modelLine = activeTab.mdModel[rowIdx]}
           {@const listMeta = renderedListLayout[rowIdx] ?? null}
+          {@const tableMeta = renderedTableLayout[rowIdx] ?? null}
+          {@const separatorCollapsed = Boolean(tableMeta && tableMeta.role === 'separator' && !(rowIdx === nvimState.cursor_row && isInsertMode(nvimState.mode)))}
           {@const isHr = activeTab.viewMode === 'rendered' && modelLine && isHorizontalRulePrefix(modelLine.prefix) && lineText.length === 0}
           {@const segments = buildLineSegments(lineText, rowIdx)}
           <div
-            class={computeLineClass(rowIdx, modelLine?.prefix, activeTab.viewMode, nvimState.cursor_row, listMeta)}
+            class={computeLineClass(rowIdx, modelLine?.prefix, activeTab.viewMode, nvimState.cursor_row, listMeta, tableMeta, separatorCollapsed)}
             data-row={rowIdx}
-            style={listMeta ? `--list-depth: ${listMeta.depth};` : undefined}
-          >{#if isHr}<span class="hr-bar {rowIdx === nvimState.cursor_row ? 'hr-active' : ''}"></span>{:else if listMeta}{#each range(listMeta.depth) as guideIdx}<span class="indent-guide" style="--guide-level: {guideIdx};" aria-hidden="true"></span>{/each}{#if listMeta.kind === 'task'}<span class="list-marker task-marker"><input type="checkbox" class="task-checkbox" tabindex="-1" checked={Boolean(listMeta.checked)} onchange={() => toggleCheckboxOnLine(rowIdx)} /></span>{:else if listMeta.kind === 'ol'}<span class="list-marker ol-marker" aria-hidden="true">{listMeta.marker}</span>{:else}<span class="list-marker ul-marker" aria-hidden="true">•</span>{/if}<span class="line-content">{#each segments as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}</span>{:else}{#each segments as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}{/if}</div>
+            style={listMeta ? `--list-depth: ${listMeta.depth};` : tableMeta && tableMeta.role !== 'separator' ? `--table-cols: ${tableMeta.colCount}; --table-template: ${tableMeta.colWeights.map((w) => `minmax(64px, ${w}fr)`).join(' ')};` : undefined}
+          >{#if isHr}<span class="hr-bar {rowIdx === nvimState.cursor_row ? 'hr-active' : ''}"></span>{:else if tableMeta && tableMeta.role !== 'separator'}{@const cellSegmentsList = buildTableCellSegments(segments, tableMeta, rowIdx)}{#each cellSegmentsList as cellSegs, cellIdx}<span class="table-cell align-{tableMeta.alignments[cellIdx] ?? 'left'}" data-cell-idx={cellIdx}>{#if cellSegs.length === 0}<span class="table-cell-empty" data-placeholder="1">{'\u00A0'}</span>{:else}{#each cellSegs as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}{/if}</span>{/each}{:else if tableMeta && tableMeta.role === 'separator'}<span class="table-separator-inner">{#each segments as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}</span>{:else if listMeta}{#each range(listMeta.depth) as guideIdx}<span class="indent-guide" style="--guide-level: {guideIdx};" aria-hidden="true"></span>{/each}{#if listMeta.kind === 'task'}<span class="list-marker task-marker"><input type="checkbox" class="task-checkbox" tabindex="-1" checked={Boolean(listMeta.checked)} onchange={() => toggleCheckboxOnLine(rowIdx)} /></span>{:else if listMeta.kind === 'ol'}<span class="list-marker ol-marker" aria-hidden="true">{listMeta.marker}</span>{:else}<span class="list-marker ul-marker" aria-hidden="true">•</span>{/if}<span class="line-content">{#each segments as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}</span>{:else}{#each segments as seg}<span class={seg.cls || undefined} data-col-start={seg.colStart} data-col-len={seg.colLen} data-placeholder={seg.isPlaceholder ? '1' : undefined} data-href={seg.href} title={seg.href ? `${seg.href} (Ctrl+클릭: 열기)` : undefined} onclick={seg.href ? (e) => handleSegmentClick(e, seg.href) : undefined}>{seg.text}</span>{/each}{/if}</div>
         {/each}
       </div>
     </main>
@@ -3367,6 +3563,94 @@
   .hr-bar.hr-active {
     background: var(--accent-color);
     height: 3px;
+  }
+  .rendered .line.table-row {
+    display: grid;
+    grid-template-columns: var(--table-template, repeat(var(--table-cols, 1), minmax(64px, 1fr)));
+    padding: 0;
+    margin: 0;
+    border-radius: 0;
+    border-left: 1px solid #d0d7de;
+    border-right: 1px solid #d0d7de;
+    border-bottom: 1px solid #d0d7de;
+    background: #ffffff;
+  }
+  .rendered .line.table-row.table-first {
+    margin-top: 0.6em;
+    border-top: 1px solid #d0d7de;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    overflow: hidden;
+  }
+  .rendered .line.table-row.table-last {
+    margin-bottom: 0.6em;
+    border-bottom-left-radius: 6px;
+    border-bottom-right-radius: 6px;
+    overflow: hidden;
+  }
+  .rendered .line.table-row.table-header {
+    background: #f6f8fa;
+    font-weight: 600;
+  }
+  .rendered .line.table-row.active-line {
+    background: #f0f7ff;
+  }
+  .rendered .line.table-row.table-header.active-line {
+    background: #e8f1fc;
+  }
+  .rendered .line.table-row.table-separator-collapsed {
+    display: block;
+    height: 0;
+    min-height: 0;
+    overflow: hidden;
+    border: none;
+    padding: 0;
+    margin: 0;
+    line-height: 0;
+  }
+  .rendered .line.table-row.table-separator:not(.table-separator-collapsed) {
+    display: block;
+    padding: 2px 10px;
+    background: #fffbeb;
+    font-family: 'D2Coding ligature', 'D2Coding', 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 0.85em;
+    color: #64748b;
+    border-left: 1px solid #d0d7de;
+    border-right: 1px solid #d0d7de;
+    border-bottom: 1px solid #d0d7de;
+  }
+  .rendered .table-separator-inner {
+    display: inline;
+  }
+  .rendered .table-cell {
+    display: block;
+    padding: 6px 10px;
+    border-right: 1px solid #d0d7de;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    line-height: 1.5;
+  }
+  .rendered .table-cell:last-child {
+    border-right: none;
+  }
+  .rendered .table-cell.align-left {
+    text-align: left;
+  }
+  .rendered .table-cell.align-center {
+    text-align: center;
+  }
+  .rendered .table-cell.align-right {
+    text-align: right;
+  }
+  .rendered .table-cell-empty {
+    user-select: none;
+  }
+  .rendered .table-boundary-cursor {
+    display: inline-block;
+    width: 0;
+    overflow: visible;
+    vertical-align: baseline;
   }
   .task-checkbox {
     width: 0.95em;

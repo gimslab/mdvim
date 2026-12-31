@@ -461,7 +461,9 @@ export function resolveDocPosFromPoint(
   lines: string[],
   allowPastEnd: boolean
 ): HitTestResult {
-  const lineEls = Array.from(editorPaneEl.querySelectorAll<HTMLElement>('.line[data-row]'));
+  const lineEls = Array.from(
+    editorPaneEl.querySelectorAll<HTMLElement>('.line[data-row]:not(.table-separator-collapsed)')
+  );
   if (lineEls.length === 0 || lines.length === 0) {
     return { pos: { row: 0, col: 0 }, pastLineEnd: false };
   }
@@ -470,7 +472,11 @@ export function resolveDocPosFromPoint(
   const hitEl = document.elementFromPoint(clientX, clientY);
   if (hitEl && editorPaneEl.contains(hitEl)) {
     const closest = hitEl.closest<HTMLElement>('.line[data-row]');
-    if (closest && editorPaneEl.contains(closest)) {
+    if (
+      closest &&
+      editorPaneEl.contains(closest) &&
+      !closest.classList.contains('table-separator-collapsed')
+    ) {
       targetLineEl = closest;
     }
   }

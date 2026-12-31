@@ -626,3 +626,372 @@ export function formatInlineTitle(tabTitle: string, isStdin = false): string | n
   return stripped.length > 0 ? stripped : trimmed;
 }
 
+export type TableAlignment = 'left' | 'center' | 'right';
+
+export interface TableCellSpan {
+  startCol: number;
+  endCol: number;
+  rawStart: number;
+  rawEnd: number;
+}
+
+export interface LineTableMeta {
+  tableId: number;
+  role: 'header' | 'separator' | 'body';
+  isFirst: boolean;
+  isLast: boolean;
+  colCount: number;
+  alignments: TableAlignment[];
+  colWeights: number[];
+  cells: TableCellSpan[];
+}
+
+function isEscapedCharAt(chars: StyledChar[], idx: number): boolean {
+  let backslashes = 0;
+  for (let k = idx - 1; k >= 0; k--) {
+    if (!chars[k].code && chars[k].c === '\\') {
+      backslashes++;
+    } else {
+      break;
+    }
+  }
+  return backslashes % 2 === 1;
+}
+
+function isAsciiSpaceOrTab(c: string): boolean {
+  return c === ' ' || c === '\t';
+}
+
+/**
+ * Splits a projected markdown line into GFM table cell column spans.
+ * Operates on `line.chars` so `startCol`/`endCol` match Neovim projected columns.
+ * Returns null if the line has a block prefix or no unescaped non-code `|`.
+ */
+export function splitTableRowSpans(line: ProjectedLine): TableCellSpan[] | null {
+  if (line.prefix !== '' || line.revealed) return null;
+  const chars = line.chars;
+  if (chars.length === 0) return null;
+
+  const pipeIndices: number[] = [];
+  for (let i = 0; i < chars.length; i++) {
+    if (!chars[i].code && chars[i].c === '|' && !isEscapedCharAt(chars, i)) {
+      pipeIndices.push(i);
+    }
+  }
+  if (pipeIndices.length === 0) return null;
+
+  let firstNonWs = 0;
+  while (firstNonWs < chars.length && isAsciiSpaceOrTab(chars[firstNonWs].c)) {
+    firstNonWs++;
+  }
+  let lastNonWs = chars.length - 1;
+  while (lastNonWs >= 0 && isAsciiSpaceOrTab(chars[lastNonWs].c)) {
+    lastNonWs--;
+  }
+  if (firstNonWs > lastNonWs) return null;
+
+  let startIdx = firstNonWs;
+  let endIdx = lastNonWs + 1;
+  let firstPipeIdx = 0;
+  let lastPipeIdx = pipeIndices.length - 1;
+
+  // Strip optional single leading pipe
+  if (pipeIndices[firstPipeIdx] === firstNonWs) {
+    startIdx = firstNonWs + 1;
+    firstPipeIdx++;
+  }
+  // Strip optional single trailing pipe (distinct from the leading pipe)
+  if (lastPipeIdx >= firstPipeIdx && pipeIndices[lastPipeIdx] === lastNonWs) {
+    endIdx = lastNonWs;
+    lastPipeIdx--;
+  }
+
+  const innerPipes = pipeIndices.slice(firstPipeIdx, lastPipeIdx + 1);
+  const boundaries: [number, number][] = [];
+  let cursor = startIdx;
+  for (const p of innerPipes) {
+    boundaries.push([cursor, p]);
+    cursor = p + 1;
+  }
+  if (cursor <= endIdx) {
+    boundaries.push([cursor, endIdx]);
+  }
+  if (boundaries.length === 0) return null;
+
+  return boundaries.map(([rawStart, rawEnd]) => {
+    let s = rawStart;
+    let e = rawEnd;
+    while (s < e && isAsciiSpaceOrTab(chars[s].c)) s++;
+    while (e > s && isAsciiSpaceOrTab(chars[e - 1].c)) e--;
+    return { startCol: s, endCol: e, rawStart, rawEnd };
+  });
+}
+
+/**
+ * Parses a GFM table delimiter row (e.g. `|---|:---:|---:|`) into column alignments.
+ * Returns null if the line is not a valid GFM table delimiter row.
+ */
+export function parseTableDelimiterRow(line: ProjectedLine): TableAlignment[] | null {
+  const cells = splitTableRowSpans(line);
+  if (!cells || cells.length === 0) return null;
+
+  const alignments: TableAlignment[] = [];
+  for (const cell of cells) {
+    if (cell.startCol >= cell.endCol) return null;
+    let text = '';
+    for (let i = cell.startCol; i < cell.endCol; i++) {
+      if (line.chars[i].code) return null;
+      text += line.chars[i].c;
+    }
+    if (!/^:?-{1,}:?$/.test(text)) return null;
+    const startsColon = text.startsWith(':');
+    const endsColon = text.endsWith(':');
+    if (startsColon && endsColon) {
+      alignments.push('center');
+    } else if (endsColon) {
+      alignments.push('right');
+    } else {
+      alignments.push('left');
+    }
+  }
+  return alignments;
+}
+
+function normalizeRowCells(
+  cells: TableCellSpan[],
+  colCount: number,
+  lineLen: number
+): TableCellSpan[] {
+  if (cells.length === colCount) return cells;
+  if (cells.length < colCount) {
+    const padded = cells.slice();
+    while (padded.length < colCount) {
+      padded.push({
+        startCol: lineLen,
+        endCol: lineLen,
+        rawStart: lineLen,
+        rawEnd: lineLen,
+      });
+    }
+    return padded;
+  }
+  // Merge extra cells into the last column so no characters are lost
+  const merged = cells.slice(0, colCount - 1);
+  const firstExtra = cells[colCount - 1];
+  const lastExtra = cells[cells.length - 1];
+  merged.push({
+    startCol: firstExtra.startCol,
+    endCol: Math.max(firstExtra.endCol, lastExtra.endCol),
+    rawStart: firstExtra.rawStart,
+    rawEnd: lastExtra.rawEnd,
+  });
+  return merged;
+}
+
+function computeColumnWeights(
+  headerCells: TableCellSpan[],
+  bodyRows: TableCellSpan[][],
+  colCount: number
+): number[] {
+  const weights: number[] = [];
+  for (let c = 0; c < colCount; c++) {
+    let maxLen = headerCells[c] ? headerCells[c].endCol - headerCells[c].startCol : 0;
+    for (const row of bodyRows) {
+      const cell = row[c];
+      if (cell) {
+        const len = cell.endCol - cell.startCol;
+        if (len > maxLen) maxLen = len;
+      }
+    }
+    weights.push(Math.max(6, Math.min(42, maxLen)));
+  }
+  return weights;
+}
+
+/**
+ * Computes GFM table layout metadata for every line in the projected document model.
+ * Non-table lines and `revealed` lines map to `null`.
+ */
+export function computeTableLayout(model: ProjectedLine[]): (LineTableMeta | null)[] {
+  const result: (LineTableMeta | null)[] = new Array(model.length).fill(null);
+  let tableId = 0;
+  let i = 0;
+
+  while (i < model.length - 1) {
+    const headerLine = model[i];
+    const sepLine = model[i + 1];
+    const effectiveHeader = headerLine.revealed ? parseLine(serializeLine(headerLine)) : headerLine;
+    const effectiveSep = sepLine.revealed ? parseLine(serializeLine(sepLine)) : sepLine;
+
+    const headerCells = splitTableRowSpans(effectiveHeader);
+    const alignments = parseTableDelimiterRow(effectiveSep);
+    if (!headerCells || !alignments || headerCells.length !== alignments.length) {
+      i++;
+      continue;
+    }
+
+    const colCount = alignments.length;
+    const sepCells = normalizeRowCells(
+      splitTableRowSpans(effectiveSep) ?? [],
+      colCount,
+      effectiveSep.chars.length
+    );
+
+    const bodyIndices: number[] = [];
+    const bodyCellsList: TableCellSpan[][] = [];
+    let j = i + 2;
+    while (j < model.length) {
+      const bodyLine = model[j];
+      const effectiveBody = bodyLine.revealed ? parseLine(serializeLine(bodyLine)) : bodyLine;
+      const bodyCells = splitTableRowSpans(effectiveBody);
+      if (!bodyCells || bodyCells.length === 0) break;
+      bodyIndices.push(j);
+      bodyCellsList.push(normalizeRowCells(bodyCells, colCount, effectiveBody.chars.length));
+      j++;
+    }
+
+    const colWeights = computeColumnWeights(headerCells, bodyCellsList, colCount);
+    const currentTableId = ++tableId;
+    const lastRowIdx = bodyIndices.length > 0 ? bodyIndices[bodyIndices.length - 1] : i + 1;
+
+    if (!headerLine.revealed) {
+      result[i] = {
+        tableId: currentTableId,
+        role: 'header',
+        isFirst: true,
+        isLast: lastRowIdx === i,
+        colCount,
+        alignments,
+        colWeights,
+        cells: headerCells,
+      };
+    }
+
+    if (!sepLine.revealed) {
+      result[i + 1] = {
+        tableId: currentTableId,
+        role: 'separator',
+        isFirst: false,
+        isLast: lastRowIdx === i + 1,
+        colCount,
+        alignments,
+        colWeights,
+        cells: sepCells,
+      };
+    }
+
+    for (let b = 0; b < bodyIndices.length; b++) {
+      const rowIdx = bodyIndices[b];
+      if (!model[rowIdx].revealed) {
+        result[rowIdx] = {
+          tableId: currentTableId,
+          role: 'body',
+          isFirst: false,
+          isLast: rowIdx === lastRowIdx,
+          colCount,
+          alignments,
+          colWeights,
+          cells: bodyCellsList[b],
+        };
+      }
+    }
+
+    i = j;
+  }
+
+  return result;
+}
+
+/**
+ * When vertical navigation lands on a GFM table separator row (`|---|---|`),
+ * returns the next row in the movement direction so the separator stays hidden.
+ */
+export function resolveTableSeparatorSkipRow(
+  tableLayout: (LineTableMeta | null)[],
+  prevRow: number,
+  newRow: number,
+  totalLines: number
+): number {
+  if (tableLayout[newRow]?.role !== 'separator') return newRow;
+  if (prevRow < newRow && newRow + 1 < totalLines) return newRow + 1;
+  if (prevRow > newRow && newRow - 1 >= 0) return newRow - 1;
+  return newRow + 1 < totalLines ? newRow + 1 : Math.max(0, newRow - 1);
+}
+
+/**
+ * Snaps a Normal-mode cursor column off GFM table pipe delimiters and outer cell padding
+ * so moving across cells never lands on or flashes raw `|` characters.
+ */
+export function snapTableNormalCursorCol(
+  cells: TableCellSpan[],
+  prevRow: number,
+  prevCol: number,
+  newRow: number,
+  newCol: number
+): number {
+  if (cells.length === 0) return newCol;
+
+  const ranges = cells.map((cell) => {
+    if (cell.startCol < cell.endCol) {
+      return {
+        minCol: cell.startCol,
+        maxCol: cell.endCol - 1,
+        rawStart: cell.rawStart,
+        rawEnd: cell.rawEnd,
+      };
+    }
+    // Empty cell (padded with spaces or tight `||`)
+    return {
+      minCol: cell.rawStart,
+      maxCol: cell.rawStart,
+      rawStart: cell.rawStart,
+      rawEnd: cell.rawEnd,
+    };
+  });
+
+  for (const r of ranges) {
+    if (newCol >= r.minCol && newCol <= r.maxCol) {
+      return newCol;
+    }
+  }
+
+  const first = ranges[0];
+  const last = ranges[ranges.length - 1];
+
+  if (prevRow === newRow && newCol > prevCol) {
+    const next = ranges.find((r) => r.minCol >= newCol);
+    return next ? next.minCol : last.maxCol;
+  }
+
+  if (prevRow === newRow && newCol < prevCol) {
+    for (let i = ranges.length - 1; i >= 0; i--) {
+      if (ranges[i].maxCol <= newCol) {
+        return ranges[i].maxCol;
+      }
+    }
+    return first.minCol;
+  }
+
+  for (const r of ranges) {
+    if (newCol >= r.rawStart && newCol <= r.rawEnd) {
+      return newCol < r.minCol ? r.minCol : r.maxCol;
+    }
+  }
+
+  if (newCol <= first.minCol) return first.minCol;
+  if (newCol >= last.maxCol) return last.maxCol;
+
+  let bestCol = first.minCol;
+  let bestDist = Infinity;
+  for (const r of ranges) {
+    for (const candidate of [r.minCol, r.maxCol]) {
+      const dist = Math.abs(newCol - candidate);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestCol = candidate;
+      }
+    }
+  }
+  return bestCol;
+}
+

@@ -6,6 +6,10 @@ import {
   extractMarkdownRange,
   applyProjected,
   reparseCompletedLines,
+  computeTableLayout,
+  resolveTableSeparatorSkipRow,
+  snapTableNormalCursorCol,
+  revealLine,
 } from './index';
 
 describe('mdvim projection engine', () => {
@@ -371,6 +375,178 @@ describe('paste and blockwise projection helpers', () => {
     const out = _rp(model, 0, 0, 0, 7, false);
     expect(projectLines(out.model)).toEqual(['bold world']);
     expect(out.newCursorCol).toBe(3); // 'd'
+  });
+
+  it('detects basic GFM table with alignments, inline formatting, and proportional weights', () => {
+    const src = [
+      '## 주요 기능 단축키',
+      '',
+      '| 단축키 | 동작 모드 | 기능 설명 |',
+      '|:---|:---:|---:|',
+      '| `Ctrl + E` | 항상 (`always`) | **단일 패인 뷰 전환**: 위지윅 ⟷ 코드 |',
+      '| `Ctrl + T` | 항상 | 새 탭 열기 |',
+      '',
+      '다음 문단',
+    ].join('\n');
+    const model = parseMarkdown(src);
+    const layout = computeTableLayout(model);
+
+    expect(layout[0]).toBeNull();
+    expect(layout[1]).toBeNull();
+    expect(layout[6]).toBeNull();
+    expect(layout[7]).toBeNull();
+
+    const header = layout[2]!;
+    const sep = layout[3]!;
+    const row1 = layout[4]!;
+    const row2 = layout[5]!;
+
+    expect(header.role).toBe('header');
+    expect(header.isFirst).toBe(true);
+    expect(header.isLast).toBe(false);
+    expect(header.colCount).toBe(3);
+    expect(header.alignments).toEqual(['left', 'center', 'right']);
+    expect(header.tableId).toBe(1);
+
+    expect(sep.role).toBe('separator');
+    expect(sep.isFirst).toBe(false);
+    expect(sep.isLast).toBe(false);
+    expect(sep.tableId).toBe(1);
+
+    expect(row1.role).toBe('body');
+    expect(row1.isLast).toBe(false);
+    expect(row2.role).toBe('body');
+    expect(row2.isLast).toBe(true);
+
+    // Check exact projected text slices match cell content without pipes
+    const proj = projectLines(model);
+    const cellText = (rowIdx: number, c: number) => {
+      const span = layout[rowIdx]!.cells[c];
+      return Array.from(proj[rowIdx]).slice(span.startCol, span.endCol).join('');
+    };
+    expect(cellText(2, 0)).toBe('단축키');
+    expect(cellText(2, 1)).toBe('동작 모드');
+    expect(cellText(2, 2)).toBe('기능 설명');
+    expect(cellText(4, 0)).toBe('Ctrl + E');
+    expect(cellText(4, 1)).toBe('항상 (always)');
+    expect(cellText(4, 2)).toBe('단일 패인 뷰 전환: 위지윅 ⟷ 코드');
+
+    // Wider third column gets larger proportional weight than first column
+    expect(header.colWeights[2]).toBeGreaterThan(header.colWeights[0]);
+    expect(serializeMarkdown(model)).toBe(src);
+  });
+
+  it('supports GFM tables without outer pipes and ignores pipes inside inline code or escaped pipes', () => {
+    const src = [
+      'Col A | Col B',
+      '---|---:',
+      '`a|b` | foo \\| bar',
+    ].join('\n');
+    const model = parseMarkdown(src);
+    const layout = computeTableLayout(model);
+
+    expect(layout[0]?.role).toBe('header');
+    expect(layout[0]?.colCount).toBe(2);
+    expect(layout[0]?.alignments).toEqual(['left', 'right']);
+    expect(layout[2]?.role).toBe('body');
+
+    const proj = projectLines(model);
+    const body = layout[2]!;
+    expect(Array.from(proj[2]).slice(body.cells[0].startCol, body.cells[0].endCol).join('')).toBe('a|b');
+    expect(Array.from(proj[2]).slice(body.cells[1].startCol, body.cells[1].endCol).join('')).toBe('foo \\| bar');
+  });
+
+  it('normalizes body rows with fewer or extra cells and ignores non-table pipe lines', () => {
+    const src = [
+      'just | a | pipe | line',
+      'not a separator',
+      '',
+      '| A | B |',
+      '|---|---|',
+      '| only one |',
+      '| one | two | three |',
+    ].join('\n');
+    const model = parseMarkdown(src);
+    const layout = computeTableLayout(model);
+
+    expect(layout[0]).toBeNull();
+    expect(layout[1]).toBeNull();
+    expect(layout[3]?.role).toBe('header');
+    expect(layout[5]?.cells).toHaveLength(2);
+    expect(layout[5]?.cells[1].startCol).toBe(layout[5]?.cells[1].endCol);
+    expect(layout[6]?.cells).toHaveLength(2);
+
+    const proj = projectLines(model);
+    const mergedCell = layout[6]!.cells[1];
+    expect(Array.from(proj[6]).slice(mergedCell.startCol, mergedCell.endCol).join('')).toBe('two | three');
+  });
+
+  it('excludes revealed lines from table layout without breaking surrounding table rows and numbers multiple tables distinctly', () => {
+    const src = [
+      '| H1 | H2 |',
+      '|---|---|',
+      '| R1 | R2 |',
+      '| R3 | R4 |',
+      '',
+      '| X | Y |',
+      '|---|---|',
+      '| 1 | 2 |',
+    ].join('\n');
+    const model = parseMarkdown(src);
+    model[2] = revealLine(model[2]);
+    const layout = computeTableLayout(model);
+
+    expect(layout[0]?.tableId).toBe(1);
+    expect(layout[1]?.tableId).toBe(1);
+    expect(layout[2]).toBeNull(); // revealed row shown as raw markdown
+    expect(layout[3]?.tableId).toBe(1);
+    expect(layout[3]?.isLast).toBe(true);
+
+    expect(layout[5]?.tableId).toBe(2);
+    expect(layout[5]?.isFirst).toBe(true);
+    expect(layout[7]?.tableId).toBe(2);
+    expect(layout[7]?.isLast).toBe(true);
+  });
+
+  it('skips GFM table separator rows on vertical cursor navigation', () => {
+    const src = ['| H1 | H2 |', '|---|---|', '| B1 | B2 |'].join('\n');
+    const layout = computeTableLayout(parseMarkdown(src));
+
+    // Down from header (0) onto separator (1) -> body (2)
+    expect(resolveTableSeparatorSkipRow(layout, 0, 1, 3)).toBe(2);
+    // Up from body (2) onto separator (1) -> header (0)
+    expect(resolveTableSeparatorSkipRow(layout, 2, 1, 3)).toBe(0);
+    // Non-separator rows pass through unchanged
+    expect(resolveTableSeparatorSkipRow(layout, 0, 2, 3)).toBe(2);
+
+    // Header + separator only edge case falls back to header (0)
+    const headerOnly = computeTableLayout(parseMarkdown('| H1 | H2 |\n|---|---|'));
+    expect(resolveTableSeparatorSkipRow(headerOnly, 0, 1, 2)).toBe(0);
+  });
+
+  it('snaps Normal-mode cursor off GFM table pipe delimiters and outer padding', () => {
+    // "| foo | bar |   |"
+    // col 0='|', 1=' ', 2..4='foo', 5=' ', 6='|', 7=' ', 8..10='bar', 11=' ', 12='|', 13..15='   ', 16='|'
+    const src = '| foo | bar |   |';
+    const sep = '|---|---|---|';
+    const layout = computeTableLayout(parseMarkdown(`${src}\n${sep}`));
+    const cells = layout[0]!.cells;
+
+    // Vertical arrival at col 0 ('|') snaps to first cell start ('f' at col 2)
+    expect(snapTableNormalCursorCol(cells, 2, 0, 0, 0)).toBe(2);
+    // Stepping right from 'o' (4) onto padding (5) or '|' (6) snaps to next cell start ('b' at col 8)
+    expect(snapTableNormalCursorCol(cells, 0, 4, 0, 5)).toBe(8);
+    expect(snapTableNormalCursorCol(cells, 0, 4, 0, 6)).toBe(8);
+    // Stepping left from 'b' (8) onto padding (7) or '|' (6) snaps to previous cell end ('o' at col 4)
+    expect(snapTableNormalCursorCol(cells, 0, 8, 0, 7)).toBe(4);
+    expect(snapTableNormalCursorCol(cells, 0, 8, 0, 6)).toBe(4);
+    // Empty padded cell (rawStart=13..rawEnd=16) allows landing at rawStart (13)
+    expect(snapTableNormalCursorCol(cells, 0, 10, 0, 11)).toBe(13);
+    expect(snapTableNormalCursorCol(cells, 0, 13, 0, 13)).toBe(13);
+    // End '$' on trailing '|' (16) clamps to empty cell slot (13)
+    expect(snapTableNormalCursorCol(cells, 0, 2, 0, 16)).toBe(13);
+    // Inside cell content stays unchanged
+    expect(snapTableNormalCursorCol(cells, 0, 2, 0, 3)).toBe(3);
   });
 });
 
