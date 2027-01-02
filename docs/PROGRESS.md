@@ -72,6 +72,7 @@
   - [x] 각 OS별 애플리케이션 종료 단축키(`Cmd+Q`, `Ctrl+Q`, `Alt+F4` → `app.quit`) 및 창 닫기 이벤트 시 미저장 탭 자동 저장 후 일관된 앱 종료 처리
 - [x] **네이티브 파일 열기 / 저장 / 다른 이름으로 저장**:
   - [x] `Ctrl+O` (`file.open`), `Ctrl+S` (`file.save`), `Ctrl+Shift+S` (`file.saveAs`)
+  - [x] OS 드래그 앤 드롭 파일 열기(`onDragDropEvent` + 드롭 오버레이 UI, 단일/다중 파일, 빈 미수정 `untitled` 탭 재사용, 중복 탭 방지, 모달 열림 시 무시, 폴더/바이너리/이미지 차단 안내, [dragDrop.ts](file:///home/gim/projects/mdvim/src/lib/file/dragDrop.ts))
   - [x] 수정 여부(`dirty`) 상태바 및 탭 표시기(`•`)
   - [x] 새 문서(`untitled.md`) 첫 저장 시 앱 실행 디렉토리(CWD)를 기본 경로로 사용하며, 동일 이름의 파일이 이미 존재할 경우 대시 숫자 증가(`untitled-1.md`, `untitled-2.md`...)로 자동 생성
 - [x] **자동 저장 (Auto-save)**:

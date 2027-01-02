@@ -44,6 +44,7 @@
   - Tab-based editing (`Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`/`Ctrl+PageDown`, `Ctrl+Shift+Tab`/`Ctrl+PageUp`), independent Neovim buffer and undo history per tab (cleared on initial load/reload), single-row tab bar with hidden scrollbar and auto-scrolling active tab, per-tab cursor and scroll position persistence, automatic viewport scrolling on cursor movement (with `scrolloff` margin), Vim-native viewport scrolling (`Ctrl+E`/`Ctrl+Y`, `zz`/`zt`/`zb`), and non-blocking auto-save via debounce (1.5s), window blur, and periodic timer (30s).
   - Unsaved new documents (`untitled.md`) save by default to the current working directory (CWD) where the app was launched, automatically incrementing to `untitled-1.md`, `untitled-2.md`, etc. if a file already exists.
   - Detects external modifications from other editors or AI tools in real time, either auto-reloading or presenting a conflict resolution banner.
+  - Supports OS drag-and-drop onto the mdvim window to open single or multiple Markdown/text files (reuses an empty untouched `untitled` tab, focuses already-open tabs without duplicating, and rejects directories/binary/image files with a status notice).
   - Tracks recently opened or saved files (`~/.config/mdvim/recent.json`) for quick reopening from the Command Palette (`Ctrl+Shift+P`).
 - **Local IPC-Based AI Control (`mdvim-ctl`)**: Allows AI agents or CLI scripts to inspect the running editor state and inject commands or text in real time.
 

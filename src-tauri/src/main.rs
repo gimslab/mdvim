@@ -1979,19 +1979,31 @@ struct ReadFileResult {
     mtime_ms: u64,
 }
 
+fn read_text_file_checked(path: &std::path::Path) -> Result<(String, u64), String> {
+    if path.exists() {
+        if path.is_dir() {
+            return Err(format!("ERR_IS_DIRECTORY:{}", path.display()));
+        }
+        let bytes = std::fs::read(path)
+            .map_err(|e| format!("Failed to read file {:?}: {e}", path))?;
+        let content = String::from_utf8(bytes)
+            .map_err(|_| format!("ERR_BINARY_FILE:{}", path.display()))?;
+        if content.contains('\0') {
+            return Err(format!("ERR_BINARY_FILE:{}", path.display()));
+        }
+        Ok((content, file_mtime_ms(path)))
+    } else {
+        Ok((String::new(), 0))
+    }
+}
+
 #[tauri::command]
 async fn app_read_file(
     path: String,
     launch_state: tauri::State<'_, Arc<InitialLaunchState>>,
 ) -> Result<ReadFileResult, String> {
     let resolved = resolve_user_path_with_base(&path, &launch_state.launch_cwd);
-    let (content, mtime_ms) = if resolved.exists() {
-        let c = std::fs::read_to_string(&resolved)
-            .map_err(|e| format!("Failed to read file {:?}: {e}", resolved))?;
-        (c, file_mtime_ms(&resolved))
-    } else {
-        (String::new(), 0)
-    };
+    let (content, mtime_ms) = read_text_file_checked(&resolved)?;
     let resolved_str = resolved.to_string_lossy().to_string();
     record_recent_file(&resolved_str);
     Ok(ReadFileResult {
@@ -4023,6 +4035,60 @@ mod tests {
         assert_eq!(st7.cursor_row, 20);
         let st8 = send_keys(&mut sess, "<C-e>");
         assert_eq!(st8.topline, 21);
+    }
+
+    #[test]
+    fn test_read_text_file_checked_validation() {
+        let unique = format!(
+            "mdvim_read_check_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let temp_dir = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        // 1. Directory is rejected with ERR_IS_DIRECTORY:
+        let dir_err = read_text_file_checked(&temp_dir).unwrap_err();
+        assert!(
+            dir_err.starts_with("ERR_IS_DIRECTORY:"),
+            "expected ERR_IS_DIRECTORY, got: {dir_err}"
+        );
+
+        // 2. Non-UTF8 binary file is rejected with ERR_BINARY_FILE:
+        let bin_path = temp_dir.join("sample.png");
+        std::fs::write(&bin_path, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0xFF]).unwrap();
+        let bin_err = read_text_file_checked(&bin_path).unwrap_err();
+        assert!(
+            bin_err.starts_with("ERR_BINARY_FILE:"),
+            "expected ERR_BINARY_FILE for invalid UTF-8, got: {bin_err}"
+        );
+
+        // 3. UTF-8 file containing NUL byte is rejected with ERR_BINARY_FILE:
+        let nul_path = temp_dir.join("nul.bin");
+        std::fs::write(&nul_path, b"hello\0world").unwrap();
+        let nul_err = read_text_file_checked(&nul_path).unwrap_err();
+        assert!(
+            nul_err.starts_with("ERR_BINARY_FILE:"),
+            "expected ERR_BINARY_FILE for NUL byte, got: {nul_err}"
+        );
+
+        // 4. Valid UTF-8 text file reads normally
+        let txt_path = temp_dir.join("note.md");
+        std::fs::write(&txt_path, "# Hello\n한글 테스트\n").unwrap();
+        let (content, mtime) = read_text_file_checked(&txt_path).unwrap();
+        assert_eq!(content, "# Hello\n한글 테스트\n");
+        assert!(mtime > 0);
+
+        // 5. Non-existent path returns empty content and mtime 0
+        let missing_path = temp_dir.join("new.md");
+        let (missing_content, missing_mtime) = read_text_file_checked(&missing_path).unwrap();
+        assert_eq!(missing_content, "");
+        assert_eq!(missing_mtime, 0);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
 

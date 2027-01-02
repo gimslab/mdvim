@@ -26,6 +26,11 @@ export interface Messages {
   ctxPaste: string;
   ctxDelete: string;
   ctxSelectAll: string;
+  dropOverlayTitle: string;
+  dropOverlayHint: string;
+  dropIgnoredDirectory: (name: string) => string;
+  dropIgnoredBinary: (name: string) => string;
+  dropReadError: (name: string) => string;
 }
 
 export const dictionaries: Record<Locale, Messages> = {
@@ -56,6 +61,11 @@ export const dictionaries: Record<Locale, Messages> = {
     ctxPaste: '붙여넣기',
     ctxDelete: '삭제',
     ctxSelectAll: '모두 선택',
+    dropOverlayTitle: '파일을 여기에 놓아 열기',
+    dropOverlayHint: '마크다운 및 텍스트 파일을 탭으로 엽니다',
+    dropIgnoredDirectory: (name) => `폴더는 열 수 없습니다: ${name}`,
+    dropIgnoredBinary: (name) => `바이너리/이미지 파일은 열 수 없습니다: ${name}`,
+    dropReadError: (name) => `파일을 열 수 없습니다: ${name}`,
   },
   en: {
     renderedView: 'Rendered View',
@@ -84,6 +94,11 @@ export const dictionaries: Record<Locale, Messages> = {
     ctxPaste: 'Paste',
     ctxDelete: 'Delete',
     ctxSelectAll: 'Select All',
+    dropOverlayTitle: 'Drop files here to open',
+    dropOverlayHint: 'Opens Markdown and text files in tabs',
+    dropIgnoredDirectory: (name) => `Cannot open directory: ${name}`,
+    dropIgnoredBinary: (name) => `Cannot open binary/image file: ${name}`,
+    dropReadError: (name) => `Failed to open file: ${name}`,
   },
 };
 

@@ -2,7 +2,14 @@
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
+  import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { open, save } from '@tauri-apps/plugin-dialog';
+  import {
+    classifyReadFileError,
+    findExistingTabIndexByPath,
+    isBinaryImageExtension,
+    isUntouchedEmptyUntitledTab,
+  } from './lib/file/dragDrop';
   import {
     defaultConfig,
     resolveShortcut,
@@ -188,8 +195,14 @@
   let currentPlatform = $state<PlatformKind>('linux');
   let returnToInsertAfterVisual = $state(false);
   let contextMenu = $state<{ x: number; y: number } | null>(null);
+  let isFileDragOver = $state(false);
+  let tabIdCounter = 0;
   let isMouseDragging = $state(false);
   let lastClickPastLineEnd = false;
+
+  function hasBlockingModal(): boolean {
+    return showCommandPalette || Boolean(linkDialog) || Boolean(contextMenu);
+  }
 
   function showNotice(text: string, durationMs = 4000) {
     statusNotice = text;
@@ -1826,6 +1839,107 @@
     }
   }
 
+  async function openDroppedFiles(paths: string[]) {
+    if (hasBlockingModal() || paths.length === 0) return;
+
+    const notices: string[] = [];
+    let lastOpenedIdx = -1;
+    let openedAny = false;
+    let replacedTabId: string | null = null;
+
+    for (const filePath of paths) {
+      if (!filePath) continue;
+      const fileName = filePath.split(/[/\\]/).pop() || filePath;
+
+      if (isBinaryImageExtension(filePath)) {
+        notices.push(msg.dropIgnoredBinary(fileName));
+        continue;
+      }
+
+      try {
+        const res = await invoke<{ path: string; content: string; mtime_ms: number }>('app_read_file', {
+          path: filePath,
+        });
+        const resolvedPath = res.path;
+        const content = res.content;
+        const resolvedName = resolvedPath.split(/[/\\]/).pop() || 'document.md';
+
+        const existingIdx = findExistingTabIndexByPath(tabs, resolvedPath);
+        if (existingIdx >= 0) {
+          if (existingIdx !== activeTabIndex) {
+            saveCurrentTabViewportState();
+          }
+          activeTabIndex = existingIdx;
+          lastOpenedIdx = existingIdx;
+          openedAny = true;
+          continue;
+        }
+
+        const current = tabs[activeTabIndex];
+        const canReuseCurrent = isUntouchedEmptyUntitledTab(
+          current
+            ? {
+                path: current.path,
+                isStdin: current.isStdin,
+                waitToken: current.waitToken,
+                dirty: current.dirty,
+                title: current.title,
+                rawText: serializeMarkdown(current.mdModel),
+              }
+            : undefined
+        );
+
+        const newDoc: TabDoc = {
+          id: `tab-${Date.now()}-${++tabIdCounter}`,
+          title: resolvedName,
+          path: resolvedPath,
+          viewMode: defaultViewModeForFile(resolvedPath),
+          mdModel: parseMarkdown(content),
+          dirty: false,
+          lastMtimeMs: res.mtime_ms,
+          diskContent: content,
+          conflictContent: null,
+        };
+
+        if (canReuseCurrent && current) {
+          if (!replacedTabId) replacedTabId = current.id;
+          tabs[activeTabIndex] = newDoc;
+        } else {
+          saveCurrentTabViewportState();
+          tabs.push(newDoc);
+          activeTabIndex = tabs.length - 1;
+        }
+
+        lastOpenedIdx = activeTabIndex;
+        openedAny = true;
+      } catch (err) {
+        const kind = classifyReadFileError(err);
+        if (kind === 'directory') {
+          notices.push(msg.dropIgnoredDirectory(fileName));
+        } else if (kind === 'binary') {
+          notices.push(msg.dropIgnoredBinary(fileName));
+        } else {
+          notices.push(msg.dropReadError(fileName));
+        }
+        console.warn('Skipped dropped file:', filePath, err);
+      }
+    }
+
+    if (openedAny && lastOpenedIdx >= 0) {
+      activeTabIndex = lastOpenedIdx;
+      await loadTabIntoNvim(tabs[activeTabIndex], 0, 0, 0);
+      if (replacedTabId && replacedTabId !== tabs[activeTabIndex].id) {
+        await invoke('nvim_close_tab', { tabId: replacedTabId }).catch(() => {});
+      }
+      await refreshRecentFileCommands();
+      imeInputEl?.focus({ preventScroll: true });
+    }
+
+    if (notices.length > 0) {
+      showNotice(notices[0]);
+    }
+  }
+
   async function saveFileAs(): Promise<boolean> {
     const tab = tabs[activeTabIndex];
     try {
@@ -3203,11 +3317,31 @@
     }
     syncViewportLines();
 
+    let unlistenDragDrop: (() => void) | null = null;
+    try {
+      unlistenDragDrop = await getCurrentWebview().onDragDropEvent((event) => {
+        const payload = event.payload;
+        if (payload.type === 'enter' || payload.type === 'over') {
+          isFileDragOver = !hasBlockingModal();
+        } else if (payload.type === 'leave') {
+          isFileDragOver = false;
+        } else if (payload.type === 'drop') {
+          isFileDragOver = false;
+          if (!hasBlockingModal() && payload.paths.length > 0) {
+            void openDroppedFiles(payload.paths);
+          }
+        }
+      });
+    } catch (err) {
+      console.warn('Failed to register native drag-and-drop listener:', err);
+    }
+
     appInitialized = true;
 
     return () => {
       stopDragSession();
       unlisten();
+      unlistenDragDrop?.();
       resizeObserver?.disconnect();
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('focus', onWindowFocus);
@@ -3571,6 +3705,15 @@
       }}
       onExecute={handleExecuteCommand}
     />
+  {/if}
+
+  {#if isFileDragOver}
+    <div class="file-drop-overlay" role="presentation" aria-hidden="true">
+      <div class="file-drop-card">
+        <div class="file-drop-title">{msg.dropOverlayTitle}</div>
+        <div class="file-drop-hint">{msg.dropOverlayHint}</div>
+      </div>
+    </div>
   {/if}
 </div>
 
@@ -4338,5 +4481,35 @@
   .conflict-btn.keep {
     background: #ffffff;
     color: #92400e;
+  }
+  .file-drop-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 900;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(15, 23, 42, 0.28);
+    pointer-events: none;
+  }
+  .file-drop-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 28px 40px;
+    border-radius: 12px;
+    border: 2px dashed var(--accent-color);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  }
+  .file-drop-title {
+    font-size: 16px;
+    font-weight: 700;
+  }
+  .file-drop-hint {
+    font-size: 13px;
+    color: var(--text-secondary);
   }
 </style>
